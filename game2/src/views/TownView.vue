@@ -119,9 +119,13 @@ const lockBlocked = ref(false)
 const inLevel = ref(false)
 const toast = ref('')
 const loaded = ref(false)
+/** 遮罩上的那行字：铺地 → 搬房子，让人知道它还在干活，不是卡死 */
+const loadingTip = ref('正在铺地…')
 
 /** 3D 内核实例。和组件同生共死，卸载时必须 dispose，否则渲染循环会一直空转 */
 let game: TownGame | null = null
+/** 首屏那两个兜底定时器（换文案 / 超时撤遮罩），卸载时一起清掉 */
+let bootTimers: number[] = []
 /** toast 的定时器句柄：连着弹两条时要清掉上一条的计时，不然新的会提前被撤掉 */
 let toastTimer = 0
 
@@ -265,9 +269,32 @@ onMounted(() => {
     () => store.shelves,
     () => store.tables,
   )
-  // 能跑到这里说明地面和相机已经就绪，撤掉 loading 遮罩。
-  // 房子和装饰是分批异步加载的，晚一点补齐无所谓，比先给一个纯白空屏好
-  loaded.value = true
+  // 首屏遮罩要等「南门 + 六栋房 + 门口花坛」都挂上场景才撤（game.worldReady）。
+  //
+  // 以前是构造完就撤遮罩。本地开发没问题（GLB 就在旁边），线上却要先下载
+  // 解包 1.4MB 的 GLB —— 遮罩一撤，玩家看到的是一片光草地加一道门，
+  // 房子随后一栋一栋往外蹦，看着就是「房子不出现 / 一直在频闪」。
+  // 现在宁可让遮罩多停两秒，也不给一个残缺的首屏。
+  //
+  // 两个定时器都是兜底：0.9s 后把文案换成「正在搬房子」（免得久等以为卡死），
+  // 20s 无论如何都撤遮罩（弱网也不能把人锁在里面，房子到了会自己补上）。
+  bootTimers.push(
+    window.setTimeout(() => {
+      loadingTip.value = '正在把房子搬进小镇…'
+    }, 900),
+    window.setTimeout(() => {
+      loaded.value = true
+    }, 20000),
+  )
+  game.worldReady.then(
+    () => {
+      loaded.value = true
+    },
+    () => {
+      // 真挂了也得让人进镇：场景里还有地面、栅栏、植被和兜底牌坊
+      loaded.value = true
+    },
+  )
   window.addEventListener('keydown', onKeyDown)
 })
 
@@ -279,6 +306,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.clearTimeout(toastTimer)
+  bootTimers.forEach((t) => window.clearTimeout(t))
+  bootTimers = []
   game?.dispose()
   game = null
 })
@@ -761,8 +790,8 @@ function pickStyle(style: PickStyle): void {
     <!-- 闯关浮层：挂载即盖满全屏，退出由它自己 emit exit -->
     <LevelOverlay v-if="inLevel" @exit="closeLevel" />
 
-    <!-- 首帧就绪前的遮罩。纯色底 + 一句「正在铺地…」，防止先看到空舞台 -->
-    <div v-if="!loaded" class="loading">正在铺地…</div>
+    <!-- 首屏就绪前的遮罩。纯色底 + 一句进度，防止先看到空舞台 -->
+    <div v-if="!loaded" class="loading">{{ loadingTip }}</div>
   </div>
 </template>
 

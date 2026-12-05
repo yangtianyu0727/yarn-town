@@ -401,6 +401,19 @@ export class TownWorld {
   /** 南门拱门（null = 读不出来，已退回程序化木牌坊）；门柱碰撞盒要等它 */
   readonly gateReady: Promise<LoadedGate | null>
 
+  /**
+   * 「第一眼该看见的东西」都到位了：南门、六栋房、门口花坛。
+   *
+   * 存在的理由只有一个 —— 首屏遮罩该撤的时候。以前外壳构造完就撤遮罩，
+   * 本地看不出来，线上却要先把 1.4MB 的 GLB 下载加解析完，于是玩家先看到
+   * 一片光草地加一道门，房子随后一栋一栋往外蹦（用户报的「房子不出现、频闪」）。
+   * 现在外壳等这个承诺再撤遮罩，慢就慢在遮罩上，不会闪。
+   *
+   * 不含路灯/书架/桌子：那些是进屋或走远了才看见的东西，晚一两秒无所谓，
+   * 让它们拖住首屏反而是白等。
+   */
+  readonly coreReady: Promise<void>
+
   /** 六间室内房间（按房子 id），平时都藏着，进屋时才亮出来 */
   readonly rooms = new Map<string, BuiltRoom>()
 
@@ -472,6 +485,12 @@ export class TownWorld {
     // 一批模型解包完再下一批，避免四五个 GLB 同时解析把首帧拖长。
     this.housesReady = this.buildHouses()
     this.bedsReady = this.housesReady.then(() => this.flushBeds())
+    // 首屏该等的三样：门、房、门口花坛。Promise.all 里任何一个 reject 都算失败，
+    // 但门和房子各自的 catch 已经把错误吞掉了（最差是退回兜底模型），所以这里
+    // 实际只会在极端情况下 reject —— 外壳那边另外挂了超时兜底，不会卡死遮罩。
+    this.coreReady = Promise.all([this.gateReady, this.housesReady, this.bedsReady]).then(
+      () => undefined,
+    )
     // 路灯排在花坛之后：两批模型各 1MB 出头，同时解会把首帧拖长
     this.lampsReady = this.bedsReady.then(() => this.flushLamps())
     // 两个书架 1MB 不到，排在最后：屋里的东西要等房子建出来才有地方放

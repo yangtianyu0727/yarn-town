@@ -254,6 +254,8 @@ export class TownGame {
 
     this.setupLights()
     this.world = new TownWorld(this.scene)
+    // 外壳靠这个承诺撤首屏遮罩：门、房、花坛都到位才算「能看」
+    this.worldReady = this.world.coreReady
     // 碰撞盒按来源分五批加：纺车是死的、房子要等异步、门和围栏分开放，
     // 每批单独一个函数，出问题好定位是哪一类挡错了
     this.addWheelObstacle()
@@ -283,6 +285,15 @@ export class TownGame {
       ;(window as unknown as { __town?: TownGame }).__town = this
     }
   }
+
+  /**
+   * 首屏该等的时刻：南门、六栋房、门口花坛都挂上场景了。
+   *
+   * 外壳拿它决定什么时候撤加载遮罩。以前遮罩在构造末尾就撤，线上要先下载
+   * 解包 1.4MB 的 GLB，玩家就会先看到空草地、然后房子一栋一栋蹦出来。
+   * 这里只转手 world 的承诺，判断逻辑全在 world 里。
+   */
+  readonly worldReady: Promise<void>
 
   /** 仅开发用：把玩家（也就是相机）挪到指定位置并转向 */
   debugPose(x: number, z: number, yaw: number, pitch = -0.05): void {
