@@ -22,6 +22,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { readGltf } from './houses'
+import { yarnify, YARN_GATE } from './yarn'
 
 import urlGate from '@/assets/gate/gate.glb?url'
 
@@ -117,6 +118,9 @@ async function build(): Promise<LoadedGate | null> {
             tex.needsUpdate = true
           }
         }
+        // 门楼是「毛线小镇」的招牌，针脚比房子疏一档（scale 26）：它离眼睛
+        // 最近、又占满整个画面，针脚太密会像一张细网罩在石头上
+        yarnify(std, YARN_GATE)
       }
     }
   })

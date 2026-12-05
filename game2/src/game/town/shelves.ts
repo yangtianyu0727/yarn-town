@@ -18,6 +18,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { SHELVES, SHELF_ORDER, type ShelfStyle } from '../design'
 import { readGltf } from './houses'
+import { yarnify, YARN_PROP } from './yarn'
 
 import urlAntique from '@/assets/shelves/antique.glb?url'
 import urlCabinet from '@/assets/shelves/cabinet.glb?url'
@@ -124,6 +125,8 @@ async function build(loader: GLTFLoader, style: ShelfStyle): Promise<ShelfModel>
       std.metalness = Math.min(std.metalness, 0.1)
       std.roughness = Math.max(std.roughness, 0.6)
       std.envMapIntensity = 0.5
+      // 书架是屋里最常凑近看的东西，针脚必须跟墙一致，不然像搬进来一件真家具
+      yarnify(std, YARN_PROP)
       for (const tex of [std.map, std.normalMap, std.roughnessMap, std.emissiveMap]) {
         if (tex) {
           tex.anisotropy = maxAniso

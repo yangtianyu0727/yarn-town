@@ -10,6 +10,7 @@
  */
 import * as THREE from 'three'
 import type { FurniId } from '../design'
+import { yarnify, YARN_PROP } from './yarn'
 
 export interface FurniPalette {
   /** 主体木色 */
@@ -47,7 +48,7 @@ interface MatOpts {
 
 /** 造材质：粗糙度、金属度、自发光、正反面都有默认值，调用处只传要改的几项 */
 function mat(color: number, o: MatOpts = {}): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+  const m = new THREE.MeshStandardMaterial({
     color,
     roughness: o.rough ?? 0.86,
     metalness: o.metal ?? 0,
@@ -55,6 +56,10 @@ function mat(color: number, o: MatOpts = {}): THREE.MeshStandardMaterial {
     emissiveIntensity: o.emissiveIntensity ?? 1,
     side: o.side ?? THREE.FrontSide,
   })
+  // 室内家具（衣架、花架、坐垫这些）也裹毛线。这里是唯一一处造材质的入口，
+  // 挂在这儿等于整间屋子的软装一次到位，不用在二十几个 new Mesh 后面补。
+  yarnify(m, YARN_PROP)
+  return m
 }
 
 /** 长方体：家具的板、腿、桌面全靠它拼，宽高深 + 颜色 + 位置 + 材质参数 */

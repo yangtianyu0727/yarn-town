@@ -13,6 +13,7 @@
  */
 import * as THREE from 'three'
 import type { BuildingId } from '../design'
+import { yarnify, YARN_PROP } from './yarn'
 
 // 全镇家具共用的调色板。集中在这里是为了「一眼看上去是一套东西」——
 // 木头只有深浅两档、石头只有明暗两档，混着随手写 0x 色值的话
@@ -49,13 +50,18 @@ interface MatOpts {
  * 这类需要自己发亮的物件才通过 MatOpts 改。
  */
 function mat(color: number, o: MatOpts = {}): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
+  const m = new THREE.MeshStandardMaterial({
     color,
     roughness: o.rough ?? 0.94,
     metalness: o.metal ?? 0,
     emissive: o.emissive ?? 0x000000,
     emissiveIntensity: o.emissiveIntensity ?? 1,
   })
+  // 小物件全是纯色几何体，不加织物着色就是一排塑料模型。针脚按 58/m 走 ——
+  // 它们最高 2.8m（路灯），凑到一米内看针脚是一两厘米，正好是手织的粗细。
+  // 单件只有几百面，多一次图案求值换来的质感相当划算。
+  yarnify(m, YARN_PROP)
+  return m
 }
 
 /**

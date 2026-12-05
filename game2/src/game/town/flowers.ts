@@ -15,6 +15,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { FLOWERS, FLOWER_ORDER, type FlowerStyle } from '../design'
 import { readGltf } from './houses'
+import { yarnify, YARN_PROP } from './yarn'
 
 import urlTuft from '@/assets/flowers/tuft.glb?url'
 import urlBorder from '@/assets/flowers/border.glb?url'
@@ -112,6 +113,8 @@ async function build(loader: GLTFLoader, style: FlowerStyle): Promise<FlowerMode
       std.metalness = Math.min(std.metalness, 0.02)
       std.roughness = Math.max(std.roughness, 0.82)
       std.envMapIntensity = 0.3
+      // 花坛也裹一层毛线：它摆在院子正中、玩家会贴着看，光压高光还是塑料花
+      yarnify(std, YARN_PROP)
       for (const tex of [std.map, std.normalMap, std.roughnessMap]) {
         if (tex) {
           tex.anisotropy = maxAniso

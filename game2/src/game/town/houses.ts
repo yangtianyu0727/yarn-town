@@ -25,6 +25,7 @@ import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { HOUSES, type HouseDef } from '../design'
+import { yarnify, YARN_HOUSE } from './yarn'
 
 import urlA from '@/assets/houses/house-a.glb?url'
 import urlB from '@/assets/houses/house-b.glb?url'
@@ -200,6 +201,10 @@ async function build(loader: GLTFLoader, def: HouseDef): Promise<LoadedHouse> {
             tex.needsUpdate = true
           }
         }
+        // 毛线质感：贴图管「这面墙是什么颜色花样的」，着色器管「它是织出来的」。
+        // 两者叠加而不是替换 —— 房子上的门窗、瓦片、砖缝全靠贴图认，
+        // 换成程序化图案会立刻变成一坨没有细节的布。
+        yarnify(std, YARN_HOUSE)
       }
     }
     const geo = mesh.geometry
