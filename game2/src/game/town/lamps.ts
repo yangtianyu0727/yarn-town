@@ -96,10 +96,10 @@ export function setLampAnisotropy(n: number): void {
 async function buildAll(): Promise<Map<LampStyle, LampModel>> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
+  // 跟花坛同理：四款并行读，别把 4 次往返排成一串
+  const list = await Promise.all(LAMP_ORDER.map((style) => build(loader, style)))
   const out = new Map<LampStyle, LampModel>()
-  for (const style of LAMP_ORDER) {
-    out.set(style, await build(loader, style))
-  }
+  LAMP_ORDER.forEach((style, i) => out.set(style, list[i]!))
   return out
 }
 
