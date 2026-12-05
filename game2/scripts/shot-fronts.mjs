@@ -1,6 +1,14 @@
 /**
  * 六栋房正面观感 —— 站在村道上正对大门，看 1.25m 眼高下门、栅栏、屋顶的构图。
  * 只读，不改状态。
+ *
+ * 验什么：六栋房各拍两个距离（墙面外 1.8m / 3.4m）的正面图，
+ *   检查门楣高度、栅栏与屋顶在同一眼高下是否协调。
+ * 怎么跑：node scripts/shot-fronts.mjs，file 协议直开根目录 毛线小镇.html?debug，
+ *   不需要 vite dev。
+ * 断言什么：无断言，先打印实际 eyeHeight 供核对，再靠 12 张图人工比较。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/front_<房id>_1.8.png、front_<房id>_3.4.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -28,6 +36,8 @@ await page.waitForFunction(() => !!window.__town?.scene, { timeout: 30000 })
 await new Promise((r) => setTimeout(r, 2500))
 
 const houses = await page.evaluate(async () => {
+  // housesReady 是加载完成的 Promise：六栋 GLB 都进了场景才 resolve，
+  // 比固定等 6s 稳；拿到的 halfX 用来算「墙面」而不是房子中心。
   const list = await window.__town.world.housesReady
   return list.map((h) => ({
     id: h.def.id,
