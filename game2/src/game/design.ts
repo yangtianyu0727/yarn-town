@@ -5,6 +5,13 @@
  * 没有广场，没有十字路，没有环岛 —— 进门就是一条路，走到底就逛完了。
  */
 
+/**
+ * 村道被切成南 / 中 / 北三段。
+ *
+ * 分段的唯一用途是**引导文案**：玩家从南门进来，说「往南」会走反，
+ * 所以每段各写一句自己的走法（见 ZoneDef.dir），卡片上直接念给玩家听。
+ * 段与段之间没有墙、没有门槛，走起来是连着的一条路。
+ */
 export type ZoneId = 'south' | 'mid' | 'north'
 
 export type BuildingId = 'mailbox' | 'lamp' | 'bench' | 'tree' | 'flowerbed'
@@ -16,6 +23,13 @@ export interface BuildingDef {
   blurb: string
 }
 
+/**
+ * 路边五件能建的小设施。
+ *
+ * 价格 8 → 20 是刻意排的梯度：信箱最先建（8 颗宝石，新手开局就有 20 颗，
+ * 第一下不会卡住），越往后越贵，但都不超过打一关的收益（18–36 颗），
+ * 所以「建东西」不会变成攒钱的苦差事。
+ */
 export const BUILDINGS: Record<BuildingId, BuildingDef> = {
   mailbox: { id: 'mailbox', name: '信箱', price: 8, blurb: '先有个收信的地方' },
   lamp: { id: 'lamp', name: '路灯', price: 12, blurb: '天黑之前先亮起来' },
@@ -101,6 +115,7 @@ export const PLOTS: PlotDef[] = [
   { id: 'north-2', zone: 'north', index: 2, building: 'tree', x: -5.2, z: -13.6, rotY: HALF_PI },
 ]
 
+/** 按 id 反查地块 —— 存档里只存 id，读回来要靠它还原坐标 */
 export const PLOT_BY_ID: Record<string, PlotDef> = Object.fromEntries(
   PLOTS.map((p) => [p.id, p]),
 )
@@ -164,6 +179,7 @@ export const HOUSES: HouseDef[] = [
   { id: 'h6', name: '紫顶小屋', file: 'f', door: 'px', height: 6.7, x: 7.0, z: -13.5, rotY: -HALF_PI, unlock: 60 },
 ]
 
+/** 按 id 反查房子 —— 存档只记「哪栋房、什么款式」，不记坐标 */
 export const HOUSE_BY_ID: Record<string, HouseDef> = Object.fromEntries(
   HOUSES.map((h) => [h.id, h]),
 )
@@ -339,6 +355,7 @@ export const TABLE_ORDER: TableStyle[] = ['desk', 'nightstand', 'bedside', 'roun
 /** 换一款桌子 5 颗宝石，跟花坛、路灯、书架一个价 */
 export const TABLE_SWAP = 5
 
+/** 四个位的中文名，面板分组标题直接用（「后墙 / 靠墙 / 地面 / 屋角」） */
 export const SLOT_LABEL: Record<FurniSlot, string> = {
   main: '后墙',
   wall: '靠墙',
@@ -386,6 +403,7 @@ export const DECOR_SPOTS: DecorSpot[] = [
   { id: 'd10', x: 0.72, z: -15.7, rot: -1.9, use: 'flower' },
 ]
 
+/** 按 id 反查空地 —— 存档存的是「哪处空地种了什么」，读回来看这里 */
 export const DECOR_BY_ID: Record<string, DecorSpot> = Object.fromEntries(
   DECOR_SPOTS.map((d) => [d.id, d]),
 )
@@ -591,10 +609,23 @@ export function starsFor(peak: number, colors = 6): number {
   return 1
 }
 
+/**
+ * 通关宝石：3 星 36 / 2 星 26 / 1 星 18，每往后十关再加 4。
+ *
+ * 这么定是为了让「多拿一星」比「多打一关」更划算 —— 三星一关 36 颗，
+ * 相当于 1 星打两关（36 = 18×2）。玩家自然会想把手上的图拆干净，
+ * 而不是猛冲关卡数。后面的关加价也是同理：越深越贵，但涨幅远小于星级差。
+ */
 export function gemsFor(level: number, stars: number): number {
   const base = stars >= 3 ? 36 : stars === 2 ? 26 : 18
   return base + Math.floor((level - 1) / 10) * 4
 }
 
-/** 一次性启动资金 */
+/**
+ * 一次性启动资金。
+ *
+ * 20 颗刚好够建最便宜的信箱（8）再留 12 颗试错，但买不起路灯（12）+
+ * 花坛（40）这种组合 —— 第一次「想买买不起」必须在打过一关之后才出现，
+ * 开局就把人堵在商店里不合适。
+ */
 export const START_GEMS = 20

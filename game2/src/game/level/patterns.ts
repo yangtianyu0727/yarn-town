@@ -19,6 +19,13 @@
  *       主体也不再是一整块同色：眼睛、腮红、果子、花纹都用对比色点出来。
  */
 
+/**
+ * 一幅图的定义。
+ *
+ * `rows` 是 14 条等长字符串，第 0 行是**图案顶部**，最后一行是底部。
+ * 空白用 '.' 填满（不能省、不能短），因为生成关卡时按列往下扫，
+ * 行长短不一会让某一列少一块、整幅图的缠绕量就对不平。
+ */
 export interface PatternDef {
   id: string
   name: string
@@ -26,8 +33,20 @@ export interface PatternDef {
   rows: readonly string[]
 }
 
+/**
+ * 图案是 14×14。
+ *
+ * 这个数字是被**底下的列**卡死的：14 列意味着 14 摞方块，而球堆是 6×3=18 摞，
+ * 玩家一眼能把「还有哪几列能吸」看全。再大（16×16）小屏幕上每格不到 14px，
+ * 同色方块就糊成一片；再小（12×12）图案撑不满 420px 的画框，显得空。
+ */
 export const PATTERN_SIZE = 14
 
+/**
+ * 字符 → 色板下标。必须与 `design.ts` 的 `YARN_COLORS` **逐位对齐**：
+ * r=0 朱红 … w=9 奶白。色板只能往后追加，这里跟着加字符，
+ * 一旦在中间插一种颜色，老存档里记着的下标会整体错位。
+ */
 export const CHAR_TO_COLOR: Record<string, number> = {
   r: 0,
   y: 1,
@@ -41,6 +60,18 @@ export const CHAR_TO_COLOR: Record<string, number> = {
   w: 9,
 }
 
+/**
+ * 十张图案，数组顺序就是关卡顺序，用色数单调不降（5→5→5→6→6→6→6→7→7→8）。
+ *
+ * 画这些字符画有三条硬经验，改图前务必遵守：
+ * 1. **单格对称会变成脸**。两只果子左右各摆一格、中间隔着同样宽的空白，
+ *    渲染出来第一眼读作「两只眼睛」。果子要成簇、位置错开。
+ * 2. **同一种颜色不能超过画面一半**，否则整张图看起来只有一种颜色，
+ *    玩家会觉得「这关就一个色」。主体色控制在 45% 以内，用对比色点眼睛/花纹。
+ * 3. **散点像病斑**。黄叶如果一格一格洒在树冠上，像虫害；要连成一片才像晒黄的叶子。
+ *
+ * 改完必须跑 `node scripts/pattern-preview.mjs` 渲成图，用眼睛过一遍。
+ */
 export const PATTERNS: PatternDef[] = [
   {
     id: 'tree',
@@ -255,7 +286,13 @@ export const PATTERNS: PatternDef[] = [
   },
 ]
 
-/** 按关卡号取图案，循环使用 */
+/**
+ * 按关卡号取图案，十张用完从头循环。
+ *
+ * 循环而不是「十关之后没得玩」：关卡号一直往上走（通关数 = level - 1），
+ * 但图案只有十张，所以第 11 关重回「一棵树」，球池重新按图生成，
+ * 只是累计通关数继续涨、房子继续解锁。
+ */
 export function patternFor(level: number): PatternDef {
   const i = (level - 1) % PATTERNS.length
   return PATTERNS[i] ?? PATTERNS[0]!
