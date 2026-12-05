@@ -968,8 +968,23 @@ export class TownWorld {
       color: 0xcdc3ad,
       roughness: 0.95,
     })
+    // 跟村道同一块石头，就得同一套针脚（17 针/米）。
+    // 这里踩过一个坑：整棵 root 自动补织用的是道具档（34 针/米），
+    // 而地面在视线里几乎是掠射角 —— 屏幕上一个像素跨过的世界距离是立面的十几倍，
+    // 针脚加密一倍就正好撞上防摩尔纹的淡出门限（fwidth×scale > 0.40），
+    // 一两米外整条小路被淡成纯色块，看着就像根本没织。所以必须在这里显式指定地面档，
+    // 显式织过的材质带 MARK，后面自动补织会跳过，不会被改回道具档。
+    yarnify(mat, YARN_GROUND)
     const geo = new THREE.PlaneGeometry(width, reach)
     geo.rotateX(-Math.PI / 2)
+    // 贴图按 2.1m 一格重排 UV：PlaneGeometry 默认把整张石板图铺满整条小路，
+    // 路越长石板被拉得越长（4m 长的路变成 0.7m 一块的条石），跟村道上
+    // 0.35m 的石板并排看就是两套石头。2.1 是村道 ribbon() 的 tile 口径。
+    const uv = geo.attributes.uv as THREE.BufferAttribute
+    const tu = width / 2.1
+    const tv = reach / 2.1
+    for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * tu, uv.getY(i) * tv)
+    uv.needsUpdate = true
     const path = new THREE.Mesh(geo, mat)
     path.position.set(mid.x, 0.019, mid.z)
     path.rotation.y = Math.atan2(dir.x, dir.z)
@@ -1220,6 +1235,8 @@ export class TownWorld {
     const dx = Math.sin(def.rotY)
     const dz = Math.cos(def.rotY)
     const mat = new THREE.MeshStandardMaterial({ map: stoneTexture(), roughness: 0.95 })
+    // 台阶是入户小路的一部分，同一套石头同一套针脚，别让它成了路中间那块光板
+    yarnify(mat, YARN_GROUND)
     const step = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 0.7), mat)
     step.position.set(
       def.x + dx * (h.halfX + 0.3),
