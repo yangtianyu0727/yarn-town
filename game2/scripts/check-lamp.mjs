@@ -7,6 +7,12 @@
  *   3. 面板四款（是路灯不是花坛）→ 换一款扣 5，款式当场变；
  *   4. 刷新后款式还在；
  *   5. 每盏灯都有碰撞盒（能穿过去太出戏）。
+ *
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/check-lamp.mjs
+ * 断言什么：无自动断言；看「款式种类数 = 3」「碰撞盒数量 = 3」、换款宝石 -5、
+ *   刷新后款式与换前不同（OK）、买到的灯 glb=true。
+ * 依赖：vite dev 5199 的 /?debug；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/lamp_hint|panel_scene|swapped_scene.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -77,6 +83,8 @@ console.log('款式种类数:', new Set(lamps.map((l) => l.style)).size, '（3 �
 console.log('碰撞盒:', await page.evaluate(() => window.__town.world.lampBoxes.length))
 
 /* 2. 走到第一盏前面 —— 站位要挑「这盏灯最近」的那个方向 */
+// 灯是环形分布的，随便站可能被别的灯/花坛抢走最近交互权；这里 16 个方向 × 3 个半径
+// 穷举，只接受「最近的是这盏灯且距离 < 1.9」的站位，取距离最近的那个。
 const target = lamps[0]
 const spot = await page.evaluate((t) => {
   const nodes = [...window.__town.world.decorNodes.values()]
