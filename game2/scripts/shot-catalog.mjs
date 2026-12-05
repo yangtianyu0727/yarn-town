@@ -1,6 +1,13 @@
 /**
  * 十件家具摆一遍，每间屋拍两张（门口全景 + 转身看地面/屋角）。
  *   node scripts/shot-catalog.mjs
+ *
+ * 验什么：十件家具（桌/长桌/书架/柜/花架/素毯/条纹毯/落地灯/凳/筐）各就位后，
+ *   h1/h2/h3 三间屋的门口全景与屋角近景，看有没有穿墙、悬空、比例失调。
+ * 怎么跑：node scripts/shot-catalog.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：无断言；每间打印「进屋 ok / 进屋失败」，失败说明空格没触发转入。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/cat_<h1|h2|h3>_a.png、_b.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -64,6 +71,8 @@ await wait(7500)
 await page.evaluate(() => window.__town.setDoorNeed(() => 0))
 
 for (const hid of Object.keys(PLAN)) {
+  // 每间屋都重走一遍「门口→空格进屋→摆机位→拍→空格出门」，
+  // 进屋后直接用 inside 落点摆位，不再靠键盘走；iyaw-1.9 约转身 109° 看地面。
   const d = await page.evaluate((h) => {
     const r = window.__town.world.rooms.get(h)
     if (!r) return null

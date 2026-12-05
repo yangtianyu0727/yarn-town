@@ -1,6 +1,14 @@
 /**
  * 抓一下单文件版里那三条 ERR_FILE_NOT_FOUND 到底是谁。
  *   node scripts/diag-404.mjs
+ *
+ * 验什么：file 协议直开根目录 毛线小镇.html 时，把所有请求与失败请求
+ *   （错误码/资源类型/URL）原样列出来，定位缺失的贴图或字体。
+ * 怎么跑：node scripts/diag-404.mjs，不需要 vite dev。
+ * 断言什么：无断言；requestfailed 为空才是干净，若有 ERR_FILE_NOT_FOUND
+ *   说明单文件漏打包了对应资源。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：只有终端两段清单，无截图。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -22,6 +30,8 @@ const browser = await puppeteer.launch({
 const page = await browser.newPage()
 await page.setViewport({ width: 1280, height: 800 })
 
+// 同时记录全部请求和失败请求：只看失败列表不知道上下文，
+// 全量清单能看出「本该发但根本没发」的资源（例如内联 data: 被 CSP 拦掉）。
 const fails = []
 const reqs = []
 page.on('requestfailed', (r) =>

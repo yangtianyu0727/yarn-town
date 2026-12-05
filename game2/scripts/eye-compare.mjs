@@ -1,6 +1,13 @@
 /**
  * 眼高对照：同一个机位，只改 player.eyeHeight，拍一组。
  *   node scripts/eye-compare.mjs
+ *
+ * 验什么：1.62 / 1.42 / 1.28 / 1.12 四个眼高下，h1 门口的透视与压迫感，
+ *   用来定「孩子视角」到底多高合适；同一机位保证只有眼高一个变量。
+ * 怎么跑：node scripts/eye-compare.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：无断言，四张图并排比；控制台只打机位与门口提示原文。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/eye_1_62.png、eye_1_42.png、eye_1_28.png、eye_1_12.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -59,6 +66,8 @@ console.log(
 )
 
 for (const h of HEIGHTS) {
+  // 每轮都重设 eyeHeight 再重新 debugPose：只改字段相机不会立刻跟，
+  // 借 debugPose 触发一次同步，保证拍到的就是该眼高的成像。
   await page.evaluate(
     (a) => {
       window.__town.player.eyeHeight = a.h

@@ -1,3 +1,21 @@
+/**
+ * 全局存档与商店（Pinia store）。
+ *
+ * 这个文件管着玩家「攒下来的东西」：宝石、建好的地块、通关进度与星级、
+ * 屋里的家具、街边的花坛路灯、每间屋的书架和桌子款式。
+ *
+ * 三条贯穿全文件的规矩：
+ * 1. **所有写入都走 localStorage**，key 是 `yarn-town-save-v1`；单文件版
+ *    （iframe / file://）也能写，已经验证过，所以不用另做降级。
+ * 2. **存档里只记语义 key，不记数组下标**。房子加载失败会被跳过，
+ *    用下标的话一处缺失会让后面所有款式整体错位。
+ * 3. **老档要能读**。规则改过好几轮（花坛券、程序化桌椅 → 四款 GLB），
+ *    迁移逻辑全在这个文件的前半段；迁移完必须立刻把新版本号落盘，
+ *    否则玩家开一次没买任何东西就关掉，下次启动又被退一次钱。
+ *
+ * 场景那边（TownGame / rooms）**不 import 这个 store**，
+ * 靠 `setDoorNeed()` 之类的回调注入，避免 three.js 世界跟 UI 状态互相绑死。
+ */
 import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import {
@@ -35,11 +53,24 @@ import {
   type ZoneId,
 } from '@/game/design'
 
+/**
+ * 存档的 localStorage key。
+ *
+ * 带 `-v1` 是因为**存储位置**从第一版起就没换过，换 name 等于让所有老玩家丢档。
+ * 结构升级靠下面的 `sv` 字段判断，不靠改 key。
+ */
 const SAVE_KEY = 'yarn-town-save-v1'
 
 /** 存档结构版本。5 = 后墙的桌椅组合成一项「桌子」，四款 GLB 挑一 */
 const SAVE_VERSION = 5
 
+/**
+ * 存档里真正写进去的字段。
+ *
+ * 除了 gems / built / level / best，其余全部是可选的 —— 老档没有这些字段
+ * 是正常的，读的时候一律按「空对象」处理，再由 init/migrate 函数补默认值。
+ * 别把它们标成必填，否则读老档时类型对得上、运行时却全是 undefined。
+ */
 interface SaveData {
   gems: number
   built: Record<string, BuildingId>
@@ -65,6 +96,13 @@ interface SaveData {
   sv?: number
 }
 
+/**
+ * 把存档里一处空地记录折成「花坛还是路灯」。
+ *
+ * v1 存档里这个字段直接就是个字符串（`'flower'` / `'lamp'`），v2 起改成
+ * `{ kind, style }` 对象。两种都得认，认不出来的当 null 丢弃 ——
+ * 与其猜，不如让这一处回到空地，玩家还能重新种。
+ */
 function asKind(val: DecorPlacement | DecorKind | undefined): DecorKind | null {
   if (typeof val === 'string') return val === 'lamp' ? 'lamp' : 'flower'
   if (!val || typeof val !== 'object') return null
@@ -185,6 +223,13 @@ function migrateDecor(
   return { map, refund }
 }
 
+/**
+ * 读存档。任何异常都返回 null，让玩家从新档开始 —— **绝不能抛错**：
+ * 存档解析失败只该失去进度，不该让整个游戏白屏。
+ *
+ * 只做最粗的校验（gems / level 是数字），其余字段交给上面的
+ * sanitize / init / migrate 逐个清洗。
+ */
 function loadSave(): SaveData | null {
   try {
     const raw = localStorage.getItem(SAVE_KEY)
@@ -197,6 +242,18 @@ function loadSave(): SaveData | null {
   }
 }
 
+/**
+ * 全局 store。初始化顺序是有讲究的，别随手调换：
+ *
+ * 1. 先读盘（`loadSave`）；
+ * 2. 判断是不是老档（`sv` 缺失或小于当前版本）；
+ * 3. **先迁移装饰再赋值** —— `migrateDecor` 会算出该退多少钱（`refund`），
+ *    这个钱要加在初始宝石上，所以必须在 `gems` 建 ref 之前算完；
+ * 4. 家具 / 书架 / 桌子各自再补一遍默认款（老档字段缺失）。
+ *
+ * 第 3 步顺序错了会导致退款丢失：先建 `gems` 再加 refund，
+ * 玩家就看到宝石数对不上，而且下次启动不会再退第二次。
+ */
 export const useGame = defineStore('game', () => {
   const saved = loadSave()
   const isV1 = (saved?.sv ?? 1) < SAVE_VERSION
@@ -240,17 +297,20 @@ export const useGame = defineStore('game', () => {
     return null
   })
 
+  /** 当前这一区里还没建的地块 id —— 引导光斑只照这几块，别区的点了也没用 */
   const activeIds = computed<string[]>(() => {
     const z = activeZone.value
     if (!z) return []
     return PLOTS.filter((p) => p.zone === z && !built.value[p.id]).map((p) => p.id)
   })
 
+  /** 左上「下一步」卡片上的区名；全建完了显示「小镇建完了」 */
   const activeZoneName = computed(() => {
     const z = activeZone.value
     return z ? (ZONES.find((x) => x.id === z)?.name ?? '') : '小镇建完了'
   })
 
+  /** 建了几块地（HUD 的进度用） */
   const builtCount = computed(() => Object.keys(built.value).length)
 
   /**
@@ -317,6 +377,13 @@ export const useGame = defineStore('game', () => {
     activeIds: activeIds.value,
   }))
 
+  /**
+   * 能不能在这块地建东西，以及不能的原因（reason 直接弹给玩家看）。
+   *
+   * 三道门槛的顺序是故意的：先「建过了」，再「还没轮到这一区」，
+   * 最后才是「钱不够」。因为玩家最常犯的是手快点了别区的空地，
+   * 先说钱会让人以为攒够钱就能建，实际上得先把当前区填完。
+   */
   function canBuild(plotId: string): { ok: boolean; reason: string } {
     const def = PLOT_BY_ID[plotId]
     if (!def) return { ok: false, reason: '这块地不存在' }
@@ -327,6 +394,13 @@ export const useGame = defineStore('game', () => {
     return { ok: true, reason: '' }
   }
 
+  /**
+   * 真正建。先跑一遍 `canBuild`（它把三条门槛都写在一处，
+   * 别在这里重复写一份，否则两处规则迟早不一致）。
+   *
+   * 扣钱与记录必须同一步完成：`built` 用新对象整体替换而不是原地改，
+   * 这样 `watch` 的 deep 侦听和 computed 才会可靠地重算。
+   */
   function build(plotId: string): { ok: boolean; reason: string } {
     const check = canBuild(plotId)
     if (!check.ok) return check
@@ -337,7 +411,17 @@ export const useGame = defineStore('game', () => {
     return { ok: true, reason: '' }
   }
 
-  /** 关卡结算：只补差额，防止反复刷同一关 */
+/**
+   * 关卡结算。**只补差额**，不给重复刷同一关的机会：
+   *
+   * `level` 是「下一关编号」，结算时先记下 `levelNo`，打完才 +1。
+   * 如果这一关以前打过（`best` 里有星级），已经发过的那部分不再发，
+   * 只补「这次星级更高」的差价。比如上次 1 星拿 18，这次 3 星拿 36，
+   * 就到手 18，不是 36 + 18。
+   *
+   * `colors` 必须由调用方传进来（这一关用了几种颜色），星级门槛按它放宽；
+   * 不传就按 6 色算 —— 老调用点不会因为少传参数而变严。
+   */
   function settleLevel(
     peak: number,
     colors = 6,
@@ -356,6 +440,11 @@ export const useGame = defineStore('game', () => {
     return { stars, earned, gained, levelNo }
   }
 
+  /**
+   * 清档重来。只清内存里的 ref，**不删 localStorage** ——
+   * 紧接着 `watch` 侦听到变化，会把这份空档原样写回去，
+   * 效果等价于重置，但少一个「写失败就假装重置了」的分支。
+   */
   function reset(): void {
     gems.value = START_GEMS
     built.value = {}
@@ -382,6 +471,16 @@ export const useGame = defineStore('game', () => {
     return owned.value.includes(id)
   }
 
+  /**
+   * 买一件家具摆到某个位上。
+   *
+   * 顺序检查：这件家具存不存在 → 它该放哪个位 → 房子在不在 → 屋锁没锁开 →
+   * 是不是已经摆着同款。全部通过才谈钱。
+   *
+   * **买过的免费**（`owned` 里记着）：换回旧款不再收钱。这条很重要 ——
+   * 家具是「给屋子换气质的」，如果每次换都收全价，玩家选一次就不敢再动了。
+   * 只有首次购买才把 id 记进 `owned`。
+   */
   function buyFurni(
     houseId: string,
     slot: FurniSlot,
@@ -584,6 +683,15 @@ export const useGame = defineStore('game', () => {
     return { ok: true, reason: '', price, same: false }
   }
 
+  /**
+   * 存档写入。侦听全部状态，任何一处变化就整份重写。
+   *
+   * 整份覆盖而不是增量，是因为存档只有几 KB，写一次的开销远小于
+   * 「增量合并写错一个字段导致乱档」的风险。
+   *
+   * `immediate: true` 是为了**迁移过旧档就立刻把新 sv 落下去**：
+   * 不然玩家开一次游戏什么都没买就关掉，下次启动又被当成 v1 再退一次钱。
+   */
   watch(
     [gems, built, level, best, furni, owned, decor, beds, lamps, shelves, tables],
     () => {
@@ -607,11 +715,18 @@ export const useGame = defineStore('game', () => {
         /* 隐私模式下可能写不进去，忽略 */
       }
     },
-    // immediate：迁移过旧档就立刻把 sv: 2 落下去。
-    // 不然玩家开一次游戏什么都没买就关掉，下次启动又被当成 v1 再退一次钱。
+    // deep 必须有：decor / furni / beds 都是嵌套对象，浅比较抓不到
+    // 「某个 key 换了款式」。immediate 的用处见上方那段说明。
     { deep: true, immediate: true },
   )
 
+/**
+ * 对外暴露的东西。分成三类：
+ * 状态（gems / built / level / best / furni / owned / decor / beds / lamps / shelves / tables）、
+ * 派生态（activeZone / activeIds / activeZoneName / builtCount / cleared / townState）、
+ * 动作（canBuild / build / settleLevel / reset 与五个 buy/swap / adopt）。
+ * UI 只读状态、只调动作，不要自己去改 ref，否则存档写回会跳过校验。
+ */
   return {
     gems,
     built,

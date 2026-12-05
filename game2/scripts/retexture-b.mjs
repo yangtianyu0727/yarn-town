@@ -14,6 +14,11 @@
  *   3) 再 optimize 压回 meshopt（关闭 simplify，几何已经简化过了）。
  *
  * 产物：_rebuild/house-b.glb
+ *
+ * 怎么跑：node scripts/retexture-b.mjs（依赖 npx 缓存里的 sharp 与 @gltf-transform/cli，
+ *   两条绝对路径都硬编码，换机器/清缓存后要改；本机 node 也写死了 22.22.2-6）。
+ * 断言什么：无断言；打印新贴图尺寸与前后 KB，最终写出 house-b.glb。
+ * 依赖：OLD=_rebuild/old-512/house-b.glb 必须存在；不走浏览器、不走 dev server。
  */
 import { readFileSync, writeFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
@@ -64,6 +69,8 @@ console.log(
     `（原 512² ${(oldJpeg.length / 1024).toFixed(0)}KB）`,
 )
 
+// 4 字节对齐是 glTF 的硬要求；新贴图追加在 BIN 末尾后要补头尾 padding，
+// 再同步改 buffers[0].byteLength，否则解析器会报 buffer 长度不符。
 // 追加到末尾，4 字节对齐
 const padStart = (4 - (bin.length % 4)) % 4
 const offset = bin.length + padStart

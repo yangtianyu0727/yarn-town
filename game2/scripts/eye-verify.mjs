@@ -1,6 +1,14 @@
 /**
  * 眼高改成 1.42 之后的实际观感：出生点、门口、屋内各一张。
  *   node scripts/eye-verify.mjs
+ *
+ * 验什么：1.42m 眼高在四个典型位置（门外远看、村道、森林小屋门口、屋内）
+ *   的透视是否舒服，家具/门框有没有被压得过低。
+ * 怎么跑：node scripts/eye-verify.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：无断言；先打印实际 eyeHeight（应等于 1.42），再靠四张图人工判断；
+ *   注意这里不验眼高是否正确，只验观感。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/eye_v_spawn|lane|door|room.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -59,6 +67,8 @@ await page.evaluate(() => window.__town.debugPose(0.3, 6.4, 0.08, 0))
 await wait(800)
 await page.screenshot({ path: 'D:/缠毛线/_frames/eye_v_lane.png' })
 
+// 门口先解锁再摆位：存档是 level 11 新档，按规则 h1 还锁着，
+// setDoorNeed(()=>0) 只在本次会话生效，不影响存档；进屋后按空格判定。
 // 3. 森林小屋门口 2m 平视
 await page.evaluate(() => window.__town.setDoorNeed(() => 0))
 const door = await page.evaluate(() => {

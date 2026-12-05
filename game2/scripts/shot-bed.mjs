@@ -1,6 +1,14 @@
 /**
  * 种一处花坛再拍近景，顺便看空地和成品挨着时的对比。
  *   node scripts/shot-bed.mjs
+ *
+ * 验什么：用预置存档把 d3 位置种成 flowerbed、d4 种成 lamp，再在花坛外侧
+ *   拍近景与远景，看花坛落地、朝向、与路灯的搭配。
+ * 怎么跑：node scripts/shot-bed.mjs，file 协议直开根目录 毛线小镇.html?debug，
+ *   不需要 vite dev（存档靠 localStorage 注入后 reload）。
+ * 断言什么：无断言，打印目标花坛坐标与场上装饰清单供核对，图人工看。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/bed_close.png、bed_wide.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -25,6 +33,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 
 await page.goto(URL, { waitUntil: 'load' })
 await wait(2000)
+// 直接改写存档再 reload：比在 UI 里攒 900 宝石快得多。
+// level 11 解锁装饰位，decor 里 d3=flowerbed、d4=lamp 就是本次要拍的两种成品。
 await page.evaluate(() => {
   localStorage.setItem(
     'yarn-town-save-v1',
@@ -47,6 +57,8 @@ const target = spots.find((s) => s.id === 'd3')
 console.log('目标:', JSON.stringify(target), '| 场上装饰:', spots.filter((s) => s.kind).map((s) => s.id + '=' + s.kind).join(' '))
 
 // 站在花坛外侧斜前方看
+// 站在花坛外侧斜前方看；位置由装饰位的 rot 推出（沿法线外移 2m），
+// 再把相机 yaw 对回花坛，保证花坛落在画面中心、能看到底边接缝。
 await page.evaluate((a) => {
   const bx = a.x + Math.sin(a.rot) * 2.0
   const bz = a.z + Math.cos(a.rot) * 2.0

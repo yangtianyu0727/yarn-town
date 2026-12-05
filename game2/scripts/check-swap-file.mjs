@@ -5,6 +5,13 @@
  * 历史上这两处各出过一次问题（CSP 拦 fetch('data:')、localStorage 写不进）。
  *
  * 验：场景自带花坛按 E 换款扣 5、刷新保住；自己买的花坛 40 + 换款 5。
+ *
+ * 怎么跑：node scripts/check-swap-file.mjs，file 协议直开根目录 毛线小镇.html?debug，
+ *   不需要 vite dev。
+ * 断言什么：无自动断言，逐项打印「初始 / 提示 / 面板 / toast + 宝石」；
+ *   刷新后对照 decorNodes 与存档，宝石差值对不上就是扣费出错。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/file_bed_hint.png、file_swap.png、file_flowered.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -58,6 +65,8 @@ await boot()
 console.log('初始:', JSON.stringify(await read()))
 
 /* --- 场景花坛换款 --- */
+// 挑一处「场景自带」的花坛（id 不以 d 开头）；优先 road-*，
+// 因为它的位置在主干道旁，摆机位和截图都最稳。
 const bed = await page.evaluate(() => {
   const list = [...window.__town.world.decorNodes.values()].filter((n) => n.kind === 'flower' && !n.id.startsWith('d'))
   const pick = list.find((n) => n.id.startsWith('road-')) ?? list[0]

@@ -6,12 +6,19 @@
  * 避让规则是这套东西唯一的难点：村道、六栋房子、地块、门口花坛、
  * 门口的纺车都不能长草。硬编码一个个坐标会跟布局数据脱节，
  * 所以这里全部从 design.ts 的 HOUSES / PLOTS / LANE 反推。
+ *
+ * 汇总入口是 `buildNature`，顺序从远到近：田野 → 林线 → 地面色斑 → 野花 →
+ * 石头 → 灌木。大色块先落地，小物件后撒，同一帧里看起来才是「自然长出来的」，
+ * 而不是一层层贴上去。每一类物件各压成一个 InstancedMesh，
+ * 整个植被层只花个位数 draw call。
  */
 import * as THREE from 'three'
 import { HOUSES, LANE_WIDTH, PLOTS, TOWN } from '../design'
 import { grassBladeTexture } from './textures'
 
 /** 线性同余随机，固定种子 */
+// 种子写死在各个 build 函数里：同一个种子永久对应同一片草地，
+// 这样截图前后能对比，调布局时也能确定「变化是我改的还是随机抖的」。
 function makeRng(seed: number): () => number {
   let s = seed >>> 0
   return () => {
@@ -26,6 +33,8 @@ const HALF_Z = TOWN.halfZ
 const STRETCH = HALF_Z / HALF_X
 
 /** 镇内草地 y=0，镇外那层大地低 7cm，物件要跟着落地 */
+// -0.075 比 world 里镇外大地面（-0.08）高 5mm：贴着放会闪面，抬高一点就稳定；
+// 判定用 0.9m 的余量，避免刚好压在草地边缘的物件一脚踩空。
 function groundY(x: number, z: number): number {
   return Math.abs(x) > HALF_X + 0.9 || Math.abs(z) > HALF_Z + 0.9 ? -0.075 : 0
 }
@@ -33,6 +42,8 @@ function groundY(x: number, z: number): number {
 /** 到村道中心线的距离（用采样点近似，间距约 0.3m，够准） */
 let LANE_PTS: THREE.Vector3[] = []
 
+// 逐点比平方距离取最小值，最后才开方。采样约 0.3m 一个点，
+// 用来做「别种到路上」的避让已经够准；每个物件只算一次，O(n·m) 只在建场景时发生。
 function distToLane(x: number, z: number): number {
   let best = Infinity
   for (let i = 0; i < LANE_PTS.length; i++) {
@@ -44,9 +55,15 @@ function distToLane(x: number, z: number): number {
 }
 
 /** 门口的纺车 */
+// 坐标必须和 world.ts 摆纺车的位置、TownGame 里那块纺车碰撞盒对齐；
+// r = 1.7 只是本文件的避让半径，比模型外沿再放大半米，防止草长进轮辐里。
 const WHEEL = { x: 5.0, z: 15.0, r: 1.7 }
 
 /** 村道 / 房子 / 地块 / 纺车这些地方不种东西 */
+// `pad` 是调用方额外加的余量：草簇允许 -0.3（草叶可以探到路缘上），
+// 石头要 0.45、灌木要 1.1（它们体积大，得离墙根远些）。
+// 房子取 3.6 半边长：房体沿街占 4.2～4.6m（半宽 2.1～2.3），再留出屋檐和墙根的余量；
+// 地块取 2.9，比 plotSize/2 多留 0.7 给四角木桩和拾取范围。
 function blocked(x: number, z: number, pad: number): boolean {
   // 村道 + 两侧留白（路边圆花坛也在这条带里，一并避开）
   if (distToLane(x, z) < LANE_WIDTH / 2 + 2.4 + pad) return true
@@ -61,6 +78,13 @@ function blocked(x: number, z: number, pad: number): boolean {
   return false
 }
 
+/**
+ * 在椭圆环（rMin～rMax）里取一点。
+ *
+ * 半径用 sqrt(rng) 修正：直接 rng 取半径会让点往圆心挤，开方后面积才均匀。
+ * Z 再乘 STRETCH（HALF_Z / HALF_X ≈ 1.55），把圆摊成跟院子一样的窄长椭圆，
+ * 否则草地会在东西两侧先铺满、南北两头还是空的。
+ */
 function randPosInRing(rng: () => number, rMin: number, rMax: number): [number, number] {
   const a = rng() * Math.PI * 2
   const r = rMin + Math.sqrt(rng()) * (rMax - rMin)
@@ -70,6 +94,10 @@ function randPosInRing(rng: () => number, rMin: number, rMax: number): [number, 
 /* ------------------------------------------------------------ 地面色斑 */
 
 /** 大块的明暗色斑，打散整片草地的「平板绿」 */
+// 42 块直径约 5～14m 的暗色圆片（sx / sz 各取 2.6～7），透明度只有 0.18，
+// 叠在草贴图上做低频起伏。三个细节缺一不可：depthWrite 关掉（半透明叠层不写深度）、
+// polygonOffset -2（跟草地共面时防闪面）、每块 y 再加 i*0.00002
+// （互相之间也错开一点，避免圆片交叠处闪烁）。
 export function buildGroundPatches(root: THREE.Object3D): void {
   const rng = makeRng(9137)
   const count = 42
@@ -116,6 +144,9 @@ export function buildGroundPatches(root: THREE.Object3D): void {
 /* ------------------------------------------------------------ 草丛 */
 
 /** 三个交叉面片拼成一簇草，配合草叶贴图，远看是绒绒的一片 */
+// 每片 0.4×0.22、绕 Y 每 60° 转一片，从任何角度看都有面朝着玩家。
+// PlaneGeometry 各自带缓冲，这里手动合并成一份几何：InstancedMesh 只能吃一个
+// geometry，不合并就得开三个 mesh，几百个实例的 draw call 立刻翻三倍。
 export function grassClusterGeometry(): THREE.BufferGeometry {
   const planes: THREE.PlaneGeometry[] = []
   for (let i = 0; i < 3; i++) {
@@ -161,6 +192,16 @@ export function grassClusterGeometry(): THREE.BufferGeometry {
   return geo
 }
 
+/**
+ * 草簇：46 丛 × 每丛 5 株，整批一个 InstancedMesh。
+ *
+ * 先取丛心、再在丛心 1.5m 见方里撒 5 株，比纯随机散点更容易长出「一小片一小片」的
+ * 自然分布，而不是均匀铺满。被 blocked 挡掉的丛把 5 个名额一起跳过，
+ * 差额最后统一塞到 y=-50（镜头外），实例数才不用动态改。
+ *
+ * alphaTest 0.38 与贴图配合切出草叶轮廓：阈值低了边缘会留一圈白毛，
+ * 高了草叶被啃秃，0.38 是两种毛病之间的位置。
+ */
 export function buildGrassTufts(root: THREE.Object3D): void {
   const rng = makeRng(44711)
   const material = new THREE.MeshStandardMaterial({
@@ -202,6 +243,8 @@ export function buildGrassTufts(root: THREE.Object3D): void {
       const s = 0.7 + rng() * 0.75
       pos.set(ox, groundY(ox, oz), oz)
       quat.setFromAxisAngle(axis, rng() * Math.PI * 2)
+      // 宽 0.85～1.25、高 0.75～1.35 各自抖动：一丛里高矮不齐才像真草，
+      // 统一等比缩放会露出「同一个模型复制五份」。
       scale.set(s * (0.85 + rng() * 0.4), s * (0.75 + rng() * 0.6), s)
       matrix.compose(pos, quat, scale)
       mesh.setMatrixAt(i, matrix)
@@ -221,6 +264,14 @@ export function buildGrassTufts(root: THREE.Object3D): void {
 
 /* ------------------------------------------------------------ 野花 */
 
+/**
+ * 野花：240 朵小花头，一朵一个二十面体（半径 6cm）。
+ *
+ * 只做花头、不做茎叶 —— 花头离地 0.11m，草簇本身会托住它，从路上看就是
+ * 「草里冒出几点颜色」；真做茎会多一倍顶点，近看才有区别。
+ * emissive 给一点极弱的粉光（0.07），让花在房子阴影里也不至于发黑。
+ * 花头是五色实例色，同一批共享一个材质。
+ */
 export function buildWildFlowers(root: THREE.Object3D): void {
   const rng = makeRng(20202)
   const head = new THREE.IcosahedronGeometry(0.062, 0)
@@ -263,6 +314,13 @@ export function buildWildFlowers(root: THREE.Object3D): void {
 
 /* ------------------------------------------------------------ 石头 */
 
+/**
+ * 石头：42 块扁平二十面体，压在草里当点缀。
+ *
+ * 半径 34cm、再压扁到 0.45～0.75 倍高：埋进地面一半，露出的部分才像
+ * 从土里长出来的石头，而不是随手丢在地上的球。flatShading 让每个面
+ * 各自受光，棱角分明，跟圆润的灌木拉开质感。
+ */
 export function buildRocks(root: THREE.Object3D): void {
   const rng = makeRng(778211)
   const geo = new THREE.IcosahedronGeometry(0.34, 0)
@@ -307,6 +365,14 @@ export function buildRocks(root: THREE.Object3D): void {
 
 /* ------------------------------------------------------------ 灌木 */
 
+/**
+ * 灌木：54 丛压扁的二十面体，从中圈（半径 8m）往外撒。
+ *
+ * 院子里已经交给草、花和花坛了；灌木再撒进院中会跟门口花坛抢视线，
+ * 体积又大，很容易挡住入户小路。8m 起撒、再经 blocked 剔除，
+ * 剩下的大多落在墙根内外两圈，正好把院墙压住。
+ * scale 横向 1.15、纵向 0.9，团成一坨而不是正球。
+ */
 export function buildBushes(root: THREE.Object3D): void {
   const rng = makeRng(55123)
   const geo = new THREE.IcosahedronGeometry(1, 1)
@@ -350,6 +416,10 @@ export function buildBushes(root: THREE.Object3D): void {
 /* ------------------------------------------------------------ 远景树线 */
 
 /** 镇子外面一圈深色森林轮廓，把地平线从「折纸山」变成有层次的林线 */
+// 560 棵六棱锥，半径 64m 起一直铺到 184m。rng^0.6 会把随机值往上推，
+// 点略偏外圈：近处是房子和院墙，树要退到它们后面当背景，不能挤在墙根。
+// 锥体底部 y 放到 -0.5 埋进地里，山丘有起伏时才不会看到锥底的悬空边。
+// 不投/不接收阴影 —— 它们本来就在雾里，投影只会白白增加开销。
 export function buildTreeLine(root: THREE.Object3D): void {
   const rng = makeRng(30291)
   const geo = new THREE.ConeGeometry(1, 1, 6)
@@ -393,6 +463,9 @@ export function buildTreeLine(root: THREE.Object3D): void {
 /* ------------------------------------------------------------ 镇外田野 */
 
 /** 镇外的田野色块，让远景不是一整片同色的绿 */
+// 52 块 7～23m 的椭圆色块，半径 36～131m，透明度 0.62 半叠着画：
+// 田埂本来就该一块压着一块，边缘重叠处颜色自然变深，省得逐块描边。
+// y 比镇外大地面高 1.2cm（-0.068），加 i*0.00002 让块与块之间再错开。
 export function buildFields(root: THREE.Object3D): void {
   const rng = makeRng(8123)
   const count = 52
@@ -441,6 +514,14 @@ export function buildFields(root: THREE.Object3D): void {
 
 /* ------------------------------------------------------------ 汇总 */
 
+/**
+ * 植被层总装。
+ *
+ * `laneSamples` 必须由 world 在构造村道之后传进来 —— 避让全靠它，
+ * 传空数组的话所有花草都会长到路上。LANE_PTS 是模块级状态，
+ * 所以这套实现只支持同时存在一个小镇（当前也确实只有一个）。
+ * 注意顺序：buildFields / buildTreeLine 先铺远景，再铺院内细节。
+ */
 export function buildNature(
   root: THREE.Object3D,
   opts: { laneSamples: THREE.Vector3[] },

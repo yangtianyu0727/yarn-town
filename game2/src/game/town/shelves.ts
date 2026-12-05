@@ -70,6 +70,7 @@ export function setShelfAnisotropy(n: number): void {
   maxAniso = Math.max(1, n)
 }
 
+/** 四款书架逐个串行加载，理由同花坛：避免贴图同时解包占双倍峰值内存 */
 async function buildAll(): Promise<Map<ShelfStyle, ShelfModel>> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
@@ -80,6 +81,14 @@ async function buildAll(): Promise<Map<ShelfStyle, ShelfModel>> {
   return out
 }
 
+/**
+ * 解包一款书架并归一化。
+ *
+ *   1. 按 `SHELF_YAW` 把正面（门）转到 +Z，背板自然贴 -Z 那面；
+ *   2. 按**高度**缩放（1.95m）—— 六间屋摆六个不会一高一矮；
+ *   3. 包围盒中心就是轴心（书架左右对称），底面贴地。
+ * 进深差异留给 rooms.ts 按「背板贴墙」去处理，这里只保证模型自身干净。
+ */
 async function build(loader: GLTFLoader, style: ShelfStyle): Promise<ShelfModel> {
   const def = SHELVES[style]
   const gltf = await readGltf(loader, URLS[style])

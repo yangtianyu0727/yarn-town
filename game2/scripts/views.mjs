@@ -2,6 +2,14 @@
  * 截图七个模型（六栋房 + 花园拱门）的四视图对照表。
  *   node scripts/views.mjs
  * 输出 D:/缠毛线/_frames/house_views.png
+ *
+ * 验什么：houseviews.html 里把 7 个模型按 group 1–4 分组渲染四视图（正/侧/背/斜），
+ *   一页对照，检查比例、朝向、贴图在背面的接缝。
+ * 怎么跑：node scripts/views.mjs，脚本自己 spawn `npm run dev` 等 5199 端口，
+ *   跑完 finally 里 kill；不依赖事先起 server。
+ * 断言什么：页面报错或 150×300ms 内未 __views_done 就 throw（四视图渲染超时）。
+ * 依赖：本机 npm/vite、./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/views-1…4.png（截 #stage 元素，不是整页）。
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -52,6 +60,8 @@ try {
   })
 
   for (const group of [1, 2, 3, 4]) {
+    // 每组单开一页（?group=N），避免上一组的相机/光照影响；
+    // 每页轮询 __views_done 最多 150×300ms≈45s，err 则直接抛，done 才截图。
     const page = await browser.newPage()
     await page.setViewport({ width: 1200, height: 600 })
     const issues = []

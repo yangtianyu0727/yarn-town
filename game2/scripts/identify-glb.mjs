@@ -1,6 +1,13 @@
 /**
  * 用包围盒比例 + 三角面数给模型做指纹，判断 1.glb 是哪一栋。
  *   node scripts/identify-glb.mjs
+ *
+ * 验什么：把桌面来的 5 个原始模型和 game2 里已压缩的 house-a…f 放在一起比指纹，
+ *   找出 1.glb 对应哪一栋，方便替换掉被压坏的版本。
+ * 怎么跑：直接 node，不依赖浏览器与 dev server。
+ * 断言什么：无断言，两段清单逐行打印，靠宽/高、深/高、面数、KB 人工比对。
+ * 依赖：game2/src/assets/houses 与 C:/Users/Lenovo/Desktop 下的源模型。
+ * 产物：只有终端输出。
  */
 import { readFileSync } from 'node:fs'
 

@@ -89,6 +89,9 @@ export function setLampAnisotropy(n: number): void {
   maxAniso = Math.max(1, n)
 }
 
+/**
+ * 四款路灯逐个串行加载，理由同花坛：避免四份贴图同时解包顶高显存峰值。
+ */
 async function buildAll(): Promise<Map<LampStyle, LampModel>> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
@@ -99,6 +102,15 @@ async function buildAll(): Promise<Map<LampStyle, LampModel>> {
   return out
 }
 
+/**
+ * 解包一款路灯并归一化。
+ *
+ * 跟花坛的区别都在「落脚点」上：
+ *   1. 先按 `ARM_YAW` 把弯臂转到 +Z —— 之后所有测量都在统一朝向下做；
+ *   2. 按**高度**缩放（不是宽度）—— 一排灯要高矮一致；
+ *   3. 轴心取**底座中心**（`baseInfo` 量的）而不是包围盒中心 ——
+ *      弯臂会把包围盒撑偏，用它会让人斜穿柱子/灯歪着站。
+ */
 async function build(loader: GLTFLoader, style: LampStyle): Promise<LampModel> {
   const def = LAMPS[style]
   const gltf = await readGltf(loader, URLS[style])

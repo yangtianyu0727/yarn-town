@@ -7,6 +7,12 @@
  *   3. 刷新后款式还在；
  *   4. 墙上那个必须是**真 GLB**（`shelf-*` 节点），不能是程序化兜底款；
  *   5. 进深不同的两款都要背板贴墙，碰撞盒跟着模型走。
+ *
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/check-shelf.mjs
+ * 断言什么：无自动断言；关键看 宝石 300→260（买 40）、260→255（换 5）、
+ *   点当前款不扣钱、glb=true、刷新后款式仍在、老档迁移只把 h1:wall 变过来。
+ * 依赖：vite dev 5199 的 /?debug；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/shelf_pick.png、shelf_room.png、shelf_room2.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -146,6 +152,8 @@ console.log('墙上:', JSON.stringify(await wallShelf()))
 await page.screenshot({ path: 'D:/缠毛线/_frames/shelf_room2.png' })
 
 /* 3b. 四款都能真摆上去（新加的两款别只出现在面板上、摆不下来） */
+// 四款逐个「开面板→点书架→点这款→读墙上」，任何一款点完墙上还是旧款，
+// 就说明它只在面板里存在、模型没加载或样式映射漏了。
 const four = []
 for (const nm of ['古董书架', '木质展示柜', '红木书柜', '玻璃展柜']) {
   await page.keyboard.press('KeyE')

@@ -48,6 +48,7 @@ interface Ball {
   collecting?: boolean
 }
 
+/** 球堆里露出来的那几颗（最多 3 层），只给模板看，不含整摞数据 */
 interface BallView {
   id: number
   color: number
@@ -55,6 +56,7 @@ interface BallView {
   level: number
 }
 
+/** 一摞球：count 是整摞还剩几颗，visible 只取最上面 PEEK 颗来画 */
 interface PileView {
   count: number
   visible: BallView[]
@@ -201,6 +203,13 @@ function startLevel(): void {
 
 /* ---------------------------------------------------------------- 图案 */
 
+/**
+ * 摊平成一份清单给模板画。
+ *
+ * 每一块的 key 用它的 id（而不是 `${row}-${col}`）—— 下塌时 row 会变，
+ * 用行列做 key 会让 Vue 把整列方块当成新节点重建，CSS 的 top 过渡就断了，
+ * 看起来是方块瞬间闪到新位置，而不是往下滑一格。
+ */
 const visibleBlocks = computed(() => {
   const out: YarnBlock[] = []
   for (const col of columns.value) {
@@ -209,10 +218,12 @@ const visibleBlocks = computed(() => {
   return out
 })
 
+/** 图案上还剩多少块（所有列的长度加起来）—— 归零就是通关 */
 const leftBlocks = computed(() =>
   columns.value.reduce((n, col) => n + col.length, 0),
 )
 
+/** 顶部「已拆 N%」：按块数算，不看颜色，跟通关判定同一口径 */
 const donePercent = computed(() =>
   totalBlocks.value === 0
     ? 0
@@ -246,6 +257,12 @@ const exposedTally = computed(() => {
   return map
 })
 
+/**
+ * 一块方块的位置，交给 CSS 变量。
+ *
+ * 只用 `--row` / `--col` 两个变量、由 CSS 的 `left/top` 换算，
+ * 所以下塌时改 row 就能触发 `transition: top`，不用在 JS 里算像素。
+ */
 function cellStyle(b: YarnBlock): Record<string, string> {
   return { '--row': String(b.row), '--col': String(b.col) }
 }
@@ -385,6 +402,7 @@ function absorb(color: number, max: number, aim: Aim | null): number {
   return take
 }
 
+/** 这种颜色现在有没有露在某一列的底下 —— 没有就点不出东西，球只能进槽 */
 function canAbsorb(color: number): boolean {
   return exposedOf(color).length > 0
 }
@@ -397,6 +415,13 @@ function freeSlot(): number {
   return tray.value.findIndex((b, i) => b === null && !reserved.value.includes(i))
 }
 
+/**
+ * 记峰值 —— 星级只看这一个数。
+ *
+ * 峰值必须在**球真正落进格子之后**更新（见 settleSlot），
+ * 不能在点下去的那一刻算：那时球还在飞，槽里那个格子不算占着。
+ * 反过来，`collecting` 的过场球不算，所以缠满即走的那一下不会把峰值抬高。
+ */
 function updatePeak(): void {
   if (waitingCount.value > peak.value) peak.value = waitingCount.value
 }
@@ -467,6 +492,12 @@ function drainTray(): void {
 
 /* ---------------------------------------------------------------- 线球堆 */
 
+/**
+ * 一摞只画最上面 3 颗。
+ *
+ * 一关发 28–42 颗球、摊到 18 摞，每摞 2–3 颗 —— 3 层刚好把一摞画完，
+ * 画更多层在小屏上会叠成一根柱子，反而看不出还剩几颗（右上角的数字负责说数量）。
+ */
 const PEEK = 3
 
 const pileViews = computed<PileView[]>(() =>
@@ -481,6 +512,7 @@ const pileViews = computed<PileView[]>(() =>
   })),
 )
 
+/** 球堆里还剩多少颗（不含槽里的） */
 const leftBalls = computed(() => piles.value.reduce((n, queue) => n + queue.length, 0))
 
 /** 候补槽的 7 个格子，空格是 null；位置就是格位号，不再压缩 */
@@ -493,6 +525,12 @@ const leftCapacity = computed(
     tray.value.reduce((n, b) => n + (b ? b.left : 0), 0),
 )
 
+/**
+ * 还剩几个空格，用来点亮告警。
+ *
+ * 按「真正在等的球」算，过场球（正在收线的）不占格 ——
+ * 否则刚点完一颗、它正在缠的时候会误报「只剩 1 格」，玩家以为要输了。
+ */
 const trayLeft = computed(() => TRAY_SIZE - waitingCount.value)
 
 /**
@@ -514,6 +552,13 @@ function yarnStyle(color: number): Record<string, string> {
   }
 }
 
+/**
+ * 一摞球里第 level 层的位置。
+ *
+ * 每深一层往上抬 13%、缩一圈（见模板里的 .ball 尺寸），
+ * 所以一摞看起来是斜着叠的，不是正上正下压成一条线 —— 正上正下会互相完全遮住，
+ * 只剩最上面一颗看得见。
+ */
 function ballStyle(ball: BallView): Record<string, string> {
   const bottom = ball.level === 0 ? 26 : ball.level === 1 ? 13 : 0
   return {
@@ -601,6 +646,12 @@ function pick(pileIndex: number, ev?: MouseEvent): void {
   }, SLIDE_TIME)
 }
 
+/**
+ * 让候补槽抖一下：球落进格子时给一点触觉反馈。
+ *
+ * 先把 shake 置回 false 再在下一帧置 true —— 同一个类名连续加两次
+ * 不会重新触发动画，中间必须有一个「关掉」的瞬间。10ms 够浏览器重排。
+ */
 function nudgeTray(): void {
   shakeTray.value = false
   window.clearTimeout(shakeTimer)
@@ -609,6 +660,7 @@ function nudgeTray(): void {
   }, 10)
 }
 
+/** 图案被吸走方块时轻轻放大一下（1.2%），像布被扯了一下，240ms 收回 */
 function flashArt(): void {
   artFlash.value = true
   window.setTimeout(() => {
@@ -631,6 +683,19 @@ function compactTray(): void {
   if (next.some((b, i) => b !== tray.value[i])) tray.value = next
 }
 
+/**
+ * 每一步动作之后都调一次，判断这局有没有结束。
+ *
+ * 三条出路，顺序不能乱：
+ * 1. **图案拆空 → 通关**。先 `compactTray()` 收一下槽，再结算；
+ *    `settled` 保证只结算一次（否则反复触发的每一步都会加宝石）。
+ * 2. **槽里真有 7 颗球 → 判负**。只数 `waitingCount`，正在收线的过场球不算 ——
+ *    它们缠满就走，不该背判负的锅。
+ * 3. **走不动了 → 判负**：球堆空了、槽里有球、而且槽里没有一颗能吸。
+ *
+ * 中间那道「还有球在滑/在收就 return」很关键：过场球会让状态在几十毫秒里
+ * 处于「球没了、槽里也没东西」的中间态，这时判死会误伤。
+ */
 function settle(): void {
   if (status.value !== 'playing') return
 
@@ -670,6 +735,11 @@ function settle(): void {
   }
 }
 
+/**
+ * 重试与下一关都只是重建这一关 —— 区别不在函数里，而在 store 的 level：
+ * 通关时 `settleLevel` 已经把 level + 1，所以「下一关」进来就是新的关卡号；
+ * 失败时没结算过，level 没动，重建出来还是这一关。
+ */
 function retry(): void {
   startLevel()
 }
@@ -680,6 +750,7 @@ function nextLevel(): void {
 
 /* ---------------------------------------------------------------- 生命周期 */
 
+/** 进场就开局，同时起一个秒表 —— 计时只是看着玩，不参与星级，也没有倒计时 */
 onMounted(() => {
   startLevel()
   timer = window.setInterval(() => {
@@ -687,29 +758,39 @@ onMounted(() => {
   }, 1000)
 })
 
+/**
+ * 卸载时把三个计时器全部清掉。
+ *
+ * 尤其是 `modalTimer`（通关后 1.1 秒弹结算窗）：玩家点「回小镇」时它可能还挂着，
+ * 不清的话组件已经卸载、回调再去改 `modalUp`，会报对一个已销毁的 ref 赋值。
+ */
 onBeforeUnmount(() => {
   window.clearInterval(timer)
   window.clearTimeout(modalTimer)
   window.clearTimeout(shakeTimer)
 })
 
+/** 计时器显示成 m:ss（只做展示，不影响任何判定） */
 const mmss = computed(() => {
   const m = Math.floor(elapsed.value / 60)
   const s = elapsed.value % 60
   return `${m}:${String(s).padStart(2, '0')}`
 })
 
+/** 通关能拿多少宝石（按三星算），按钮上做预告用，不写死数字 */
 const gemPreview = computed(() => gemsFor(levelNo.value, 3))
 </script>
 
 <template>
   <div ref="levelEl" class="level">
+    <!-- 顶栏：回小镇、关卡名、计时（计时只展示，不参与任何判定） -->
     <div class="topbar">
       <button class="ghost" @click="emit('exit')">← 回小镇</button>
       <div class="lv">第 {{ levelNo }} 关 · {{ patternName }}</div>
       <div class="time">{{ mmss }}</div>
     </div>
 
+    <!-- 图案区：头部是完成度与图例（亮起的色 = 此刻露在列底），下面 14×14 的布 -->
     <div class="artWrap">
       <div class="artHead">
         <span class="pct">已拆 {{ donePercent }}%</span>
@@ -751,6 +832,7 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
       </div>
     </div>
 
+    <!-- 候补槽：7 格，按格位存（空格是 null）。满 7 颗判负，剩 2 格起空格子开始呼吸 -->
     <div class="trayWrap">
       <div class="tray" :class="{ shake: shakeTray, danger: trayLeft <= 2 }">
         <div
@@ -781,6 +863,7 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
       </div>
     </div>
 
+    <!-- 球堆：6 列 × 3 行，每摞只有 level 0 那颗可点，右上角数字是整摞余量 -->
     <div class="boardWrap">
       <div class="board">
         <div
@@ -813,6 +896,7 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
       </div>
     </div>
 
+    <!-- 一行总账：剩几块 / 几颗球 / 缠绕量。缠绕量与剩块数应当始终相等 -->
     <div class="footnote">
       还剩 {{ leftBlocks }} 块没拆 · 线球 {{ leftBalls }} 颗 · 缠绕量 {{ leftCapacity }} 块
     </div>
@@ -850,6 +934,7 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
       </span>
     </div>
 
+    <!-- 结算：通关展示星级与宝石（脚注里那句「最多时只有 N 颗」是星级判据），失败只提示重来 -->
     <div v-if="status !== 'playing' && modalUp" class="modalMask" :class="status">
       <div class="modal">
         <template v-if="status === 'won'">
@@ -906,6 +991,7 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
   --fly-time: 440ms;
 }
 
+/* 顶栏：回镇 / 关卡名 / 计时 三件一行排开，两端对齐，宽度跟图案区一致 */
 .topbar {
   width: 100%;
   max-width: 560px;
@@ -1500,6 +1586,7 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
     opacity: 1;
   }
 }
+/* 结算卡片本体：暖米底 + 大圆角，跟整个界面一个调子；通关时额外拉宽到 440px */
 .modal {
   width: min(340px, 100%);
   background: #fdf7ea;
@@ -1553,6 +1640,11 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
   background: #a5652f;
 }
 
+/*
+ * 矮屏降级：竖着放不下时先缩图案（它是最大的那块），再缩格子高度。
+ * 只动尺寸不动字号 —— 缩字号会让「已拆 N%」和提示读不清，
+ * 反而比图案小一点更难受。
+ */
 @media (max-height: 800px) {
   .art {
     width: min(100%, 32vh);

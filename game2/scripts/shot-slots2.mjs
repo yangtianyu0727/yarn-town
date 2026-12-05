@@ -1,6 +1,14 @@
 /**
  * 按房间把四个家具位分别取景（相机退到房间中心一侧，正对每件家具）。
  *   node scripts/shot-slots2.mjs
+ *
+ * 验什么：h1/h2/h3 三间屋全部摆满后，对每个「真有家具」的 slot 各拍一张，
+ *   一次覆盖整套家具在不同屋型/角落里的落地与朝向。
+ * 怎么跑：node scripts/shot-slots2.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：无断言；某间屋打印「进屋失败」会跳过该屋，属可容忍的机位问题；
+ *   空 slot（holder.children 为 0）直接跳过，不会拍空镜。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/s_<h1|h2|h3>_<main|wall|floor|corner>.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -82,6 +90,8 @@ for (const hid of Object.keys(PLAN)) {
   }
 
   const cams = await page.evaluate((h) => {
+    // 和 shot-slots.mjs 同一套退 2m + 夹取算法；区别是这里先过滤掉
+    // holder.children.length === 0 的空槽，h2 没有 floor 也不会拍到空墙。
     const room = window.__town.world.rooms.get(h)
     const g = room.group
     const out = {}

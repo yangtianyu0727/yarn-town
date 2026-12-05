@@ -5,6 +5,12 @@
  *
  * 直接开 D:/缠毛线/毛线小镇.html（双击那个），塞一份「通关 10 关 + 有钱」的存档，
  * 进屋摆四件家具、在街边种一处花坛，然后刷新看东西还在不在。
+ *
+ * 怎么跑：node scripts/check-furni-file.mjs，file 协议直开根目录单文件，不需要 vite dev。
+ * 断言什么：无自动断言；核对四件家具的 furni 映射、花坛/路灯的 toast 与宝石，
+ *   刷新后 furni/decor 仍应保留。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/file_furni.png、file_decor.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -84,6 +90,7 @@ console.log('面板:', (await txt('.roomShop .head')) || 'NONE')
 // 按**名字**点，不用下标：下标会随着「上架 / 下架」漂，
 // 而且 `$$().click()` 会按元素中心算坐标 —— 一旦有挑款面板盖上来，
 // 点到的就是遮罩，脚本还照样往下跑（这次就是这么点到书架上的）。
+// 家具面板买完要记得关掉（.roomShop .close），否则会挡住后续的出门/街边交互。
 for (const nm of ['碗柜', '花架盆栽', '条纹毯', '落地灯']) {
   const ok = await page.evaluate((n) => {
     const items = [...document.querySelectorAll('.roomShop .item')]

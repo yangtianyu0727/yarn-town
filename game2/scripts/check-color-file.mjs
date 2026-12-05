@@ -7,6 +7,15 @@
  * 塞一份「指定关卡 + 有钱」的档，进关卡点一颗球，看：
  *   · 图案是不是 10 色里的新颜色、球堆有没有跟着变；
  *   · 飞行方块带没带 --dx/--dy，光圈出没出。
+ *
+ * 怎么跑：node scripts/check-color-file.mjs [关卡号] [play]
+ *   例：node scripts/check-color-file.mjs 1         第 1 关，只看画面与一次点击
+ *       node scripts/check-color-file.mjs 1 play    第 1 关，接着自动通关并看结算
+ * 断言什么：ok = 图案色数 ≥ 4 && 点击后有飞行块 && 落地后飞行块归 0；不满足打 ✗。
+ *   自动通关段只打印步数与结算弹窗（星级/收益/剩余），不做断言。
+ * 依赖：根目录那份单文件 毛线小镇.html（file:// + ?debug）；浏览器取 ./chrome-path.mjs。
+ * 产物：game2/.tmp/file-lv-<关>.png、file-fly-<关>.png、file-after-<关>.png，
+ *   带 play 时另有 file-play-<关>.png。
  */
 import puppeteer from 'puppeteer-core'
 import { mkdir } from 'node:fs/promises'
@@ -84,13 +93,25 @@ const box = await page.evaluate(() => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
 })
 await page.mouse.click(box.x, box.y)
-await new Promise((r) => setTimeout(r, 330))
-const mid = await page.evaluate(() => ({
-  flying: document.querySelectorAll('.artCell.flying').length,
-  dx: [...document.querySelectorAll('.artCell.flying')].map((f) =>
-    f.style.getPropertyValue('--dx'),
-  ),
-}))
+/**
+ * 点下去之后不能固定等一个时刻再采样。
+ *
+ * 球要先滑进候补槽（220ms）方块才起飞，整段飞行 440ms；而无头环境主线程
+ * 被 3D 渲染占着，`page.mouse.click` 返回时可能已经过去大半 —— 固定等 330ms
+ * 会刚好落在飞行之后，读成「没有飞行块」，误报「特效没生效」。
+ * 改成轮询等它出现：出现即取那一帧，最多等 1.6s。
+ */
+let mid = { flying: 0, dx: [] }
+for (let i = 0; i < 32; i++) {
+  mid = await page.evaluate(() => ({
+    flying: document.querySelectorAll('.artCell.flying').length,
+    dx: [...document.querySelectorAll('.artCell.flying')].map((f) =>
+      f.style.getPropertyValue('--dx'),
+    ),
+  }))
+  if (mid.flying > 0) break
+  await new Promise((r) => setTimeout(r, 50))
+}
 await page.screenshot({ path: `${OUT}/file-fly-${LEVEL}.png` })
 await new Promise((r) => setTimeout(r, 1200))
 const end = await page.evaluate(() => ({

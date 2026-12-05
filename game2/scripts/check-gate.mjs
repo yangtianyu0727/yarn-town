@@ -4,6 +4,12 @@
  * 为什么单独测这个：拱门门洞净宽只有 1.24m，玩家碰撞半径 0.42m ——
  * 如果门柱的碰撞盒加得不对，人会卡在门口原地抖。这里按真实按键走一遍，
  * 记录每一段的坐标，最后看 z 有没有顺利走到 15 以下。
+ *
+ * 怎么跑：node scripts/check-gate.mjs，file 协议直开 game2/毛线小镇.html?debug，
+ *   不需要 vite dev。
+ * 断言什么：终点 z < 18（代码里的实际阈值）记为「穿过拱门」，否则打印「被卡住了」。
+ * 依赖：game2/毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/file_gate.png、file_gate_in.png、file_gate_back.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -53,6 +59,8 @@ await page.evaluate(() => window.__town.debugPose(0, 22, 0, 0))
 await wait(500)
 await page.evaluate(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'w' })))
 const track = []
+// 每 500ms 采一次坐标，共 24 次（约 12s）：键盘走路只能这样采样，
+// 采到「坐标原地不动」基本就是撞上碰撞盒了，轨迹里能直接看出来。
 for (let i = 0; i < 24; i++) {
   await wait(500)
   track.push(await pos())

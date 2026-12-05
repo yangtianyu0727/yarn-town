@@ -5,6 +5,14 @@
  * 流程：给一档「通关 10 关 + 3000 宝石」的存档 → 进 h1 → 按 E 布置屋子
  * → 四件家具各买一件 → 出门 → 找一处空地种花坛 → 再找一处立路灯。
  * 输出到 D:/缠毛线/_frames/f_*.png
+ *
+ * 验什么：从空屋开始走完「买家具 → 摆满四格 → 出门种花坛/立路灯 → 刷新还原」，
+ *   最后给六间房统一套家具，看不同屋型下同一套家具是否都摆得下。
+ * 怎么跑：node scripts/furni.mjs，脚本自己 spawn `npm run dev` 并等 5199，finally 里 kill。
+ * 断言什么：无自动断言；对照「屋里四件」「刷新后屋里/街边」「六间房家具数」，
+ *   刷新后丢东西就是存档没落盘。
+ * 依赖：本机 npm/vite、./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/f_shop|f_room|f_room2|f_spot*|f_pick*|f_built*|f_lamp|f_god|f_street|f_reload|f_h2|f_h6.png。
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -110,6 +118,8 @@ try {
   const items = await page.$$('.roomShop .item')
   console.log('候选数:', items.length)
   // 每个位点第一个（四件：桌椅组 / 书架 / 素色毯 / 落地灯）
+  // 下标 0/2/5/7 是按 main→wall→floor→corner 平铺后的位置取的；
+  // 每次循环重新 $$ 一遍，因为买完会重建列表，旧句柄会失效。
   for (const idx of [0, 2, 5, 7]) {
     const btns = await page.$$('.roomShop .item')
     if (!btns[idx]) continue

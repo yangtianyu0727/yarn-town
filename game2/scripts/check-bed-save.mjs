@@ -4,6 +4,12 @@
  *      （否则每次进游戏花坛和路灯都在变）
  *   2. 换过款的那一处不能被启动算法覆盖回默认值
  *   3. 「相邻不重样」在默认分配下成立（花坛 4.2m / 路灯 7.5m）
+ *
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/check-bed-save.mjs
+ * 断言什么：无自动断言，四段分别打印：刷新前后差异应为「无」、换过的那一处应为 OK、
+ *   其余节点应无被带动、同款相邻清单应为「无」。
+ * 依赖：vite dev 5199 的 /?debug；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：只有终端输出，无截图。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -67,6 +73,8 @@ const saved = await save()
 console.log('存档里: beds', Object.keys(saved.beds ?? {}).length, '条 / lamps', JSON.stringify(saved.lamps))
 
 /* 3. 各换一处 → 再刷新，必须保住 */
+// 换款要挑「换成另一个款」，而不是随便写一个：先读当前款再二选一，
+// 否则存档里写的就是原款，刷新后看不出到底有没有被启动算法覆盖。
 const FLOWER_TARGET = 'road-1'
 const LAMP_TARGET = 'street-0'
 const nextFlower = second.beds[FLOWER_TARGET] === 'tuft' ? 'bush' : 'tuft'

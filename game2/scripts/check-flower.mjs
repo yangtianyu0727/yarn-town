@@ -10,6 +10,12 @@
  *   4. 面板里当前款标「现在这款」，点它不扣钱；
  *   5. 场景自带的 17 处花坛也能换，刷新后款式还在；
  *   6. 路灯位按 E → 四款路灯面板 → 选一款扣 50。
+ *
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/check-flower.mjs
+ * 断言什么：无自动断言；关键数字：迁移后 100+40×2=180 宝石、买花 -40、
+ *   换款 -5、点当前款不扣钱、路灯 -50；刷新后 beds/lamps 与存档都要在。
+ * 依赖：vite dev 5199 的 /?debug；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/pick_buy|pick_flowered|pick_swap|pick_bed.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'

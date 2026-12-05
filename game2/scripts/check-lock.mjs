@@ -8,6 +8,13 @@
  *
  *   node scripts/check-lock.mjs
  * 截图输出到 D:/缠毛线/_frames/lock_*.png
+ *
+ * 怎么跑：node scripts/check-lock.mjs，脚本自己 spawn `npm run dev` 等 5199，
+ *   跑完 finally 里 kill，不依赖事先起 server。
+ * 断言什么：无自动断言；三组输出逐项对照：新档应锁、通关 10 关 h1 能进且 h2 仍锁、
+ *   通关 60 关三栋都开。没有这间房会直接 throw。
+ * 依赖：本机 npm/vite、./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/lock_new_door|new_press|h1_in|h2_press|h6_in.png。
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -153,6 +160,8 @@ try {
   }
 
   /* --------------------------------------------- 3. 通关 60 关：全开 */
+  // 60 关足够越过所有房屋门槛（h6 最高），这里只看三栋代表性房型的提示，
+  // 再实际进 h6 确认高门槛房也能打开。
   console.log('=== 通关 60 关 ===')
   {
     const { page, logs } = await openWithCleared(browser, 60)

@@ -2,6 +2,14 @@
  * 进屋流程巡检：站到每栋房门口 → 看提示 → 空格进屋 → 截图 → 空格出门。
  *   node scripts/rooms.mjs
  * 输出到 D:/缠毛线/_frames/room_*.png
+ *
+ * 验什么：六栋房逐栋走「门口提示 → 空格进屋 → 房名条 → 空格出门」，
+ *   并单独测 h1 的侧窗/回望、Esc 出门、屋里按 E 不进上帝视角。
+ * 怎么跑：node scripts/rooms.mjs，脚本自己 spawn `npm run dev` 并等 5199，
+ *   跑完 finally 里 kill。
+ * 断言什么：无断言，逐行打印 isInside / 房名条 / 模式，异常状态由人判断。
+ * 依赖：本机 npm/vite、./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/room_<id>_door|in.png，h1 另有 room_side / room_back / room_out.png。
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'

@@ -10,6 +10,12 @@
  *
  * 老档迁移另算：sv ≤ 4 的档后墙写着 `tableSet` / `longSet`，
  * 进游戏要变成 `table` + 第一款，否则面板上根本没有这一项可换。
+ *
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/check-table.mjs
+ * 断言什么：无自动断言；关键看 宝石 300→240（买 60）、240→235（换 5）、
+ *   点当前款不扣钱、glb=true、刷新后款式仍在、老档 tableSet 迁成 table。
+ * 依赖：vite dev 5199 的 /?debug；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/table_pick.png、table_room.png、table_room2.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -155,6 +161,8 @@ console.log('后墙:', JSON.stringify(await roomTable()))
 await page.screenshot({ path: 'D:/缠毛线/_frames/table_room2.png' })
 
 /* 3b. 四款都能真摆上去 */
+// 四款逐个走「开面板→点桌子→点这款」，桌子上读到的 styleNow 必须跟着变；
+// 只验面板有没有四张卡片是不够的，模型没加载时点完仍会停在上一款。
 const four = []
 for (const nm of ['古典书桌', '高脚边几', '木床头柜', '圆形木桌']) {
   await page.keyboard.press('KeyE')

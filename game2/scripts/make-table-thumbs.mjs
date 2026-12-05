@@ -4,6 +4,14 @@
  * 页面在 /tablethumbs.html 里渲染（同一个机位、同一种光），
  * 这里只负责取 dataURL、落盘看图、拼成一个 ts 模块内联进包。
  * 单文件版必须内联 —— 外面没有静态资源可加载。
+ *
+ * 验什么：四款桌子缩略图是否都渲染出来（__thumbs_done）、单张体积是否合理；
+ *   顺带看四种做法的桌面轮廓是否一眼可分。
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/make-table-thumbs.mjs
+ * 断言什么：200×300ms 内未 done 或页面报 err 则打印后 exit(1)；
+ *   正常时打印每张 KB 与合计。
+ * 依赖：vite dev 5199 的 /tablethumbs.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：_frames/tableshot_<style>.webp，并把 base64 写进 src/components/tableThumbs.ts（会覆盖）。
  */
 import { writeFileSync, mkdirSync } from 'node:fs'
 import puppeteer from 'puppeteer-core'
@@ -38,6 +46,8 @@ await page.goto(URL, { waitUntil: 'domcontentloaded' })
 await new Promise((r) => setTimeout(r, 2500))
 
 let done = false
+// 页面渲染四张缩略图是异步的，轮询最多 200×300ms≈60s；evaluate 期间页面可能
+// 正在 full reload，会抛「执行上下文被销毁」，所以 catch 里只等 400ms 再来，不立即判失败。
 for (let i = 0; i < 200; i += 1) {
   let st
   try {

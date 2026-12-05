@@ -6,6 +6,12 @@
  *   2. 门确实锁着、提示确实出来、解锁后确实能进
  *
  *   node scripts/check-lock-file.mjs
+ *
+ * 怎么跑：node scripts/check-lock-file.mjs，file 协议直开 game2/毛线小镇.html?debug。
+ * 断言什么：无自动断言，三组输出对照：新档应看到锁定提示且 isInside=false；
+ *   10 关档能进 h1 且 .roomTag 有房名；h2 仍锁（h2 门槛更高）。
+ * 依赖：game2/毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/file_lock_locked.png、file_lock_unlocked.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -33,6 +39,8 @@ const logs = []
 
 /** 开一页，先把存档塞成指定通关数（通关 N 关 = level N+1） */
 async function openWithCleared(cleared) {
+  // 存档必须在页面脚本之前写好（evaluateOnNewDocument），否则游戏已经按
+  // 默认新档初始化完，再写 localStorage 这局也不会读到；写失败记在 __lsFailed。
   const page = await browser.newPage()
   await page.setViewport({ width: 1280, height: 800 })
   page.on('pageerror', (e) => logs.push('[pageerror] ' + e.message))
