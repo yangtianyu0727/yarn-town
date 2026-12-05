@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>拱门探测</title>
+    <style>
+      html, body { margin: 0; padding: 0; background: #1b1b1b; font-family: system-ui, sans-serif; }
+      #stage { position: relative; width: 1240px; height: 660px; }
+      canvas { display: block; }
+      .tag { position: absolute; font-size: 13px; color: #222; background: rgba(255,255,255,.85);
+        padding: 1px 6px; border-radius: 3px; pointer-events: none; white-space: nowrap; }
+    </style>
+  </head>
+  <body>
+    <div id="stage"></div>
+    <script type="module" src="/src/gateprobe.ts"></script>
+  </body>
+</html>
