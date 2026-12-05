@@ -12,8 +12,8 @@
  *   6. 路灯位按 E → 四款路灯面板 → 选一款扣 50。
  */
 import puppeteer from 'puppeteer-core'
-const CHROME =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+import { BROWSER } from './chrome-path.mjs'
+const CHROME = BROWSER
 const URL = 'http://localhost:5199/?debug'
 
 const browser = await puppeteer.launch({

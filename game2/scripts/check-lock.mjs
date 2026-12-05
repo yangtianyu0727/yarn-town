@@ -12,9 +12,9 @@
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const EXE =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const EXE = BROWSER
 const PORT = 5199
 const ROOT = 'D:/缠毛线/game2'
 const SAVE_KEY = 'yarn-town-save-v1'

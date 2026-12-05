@@ -12,9 +12,9 @@
  * 进游戏要变成 `table` + 第一款，否则面板上根本没有这一项可换。
  */
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const CHROME =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const CHROME = BROWSER
 const URL = 'http://localhost:5199/?debug'
 
 const browser = await puppeteer.launch({

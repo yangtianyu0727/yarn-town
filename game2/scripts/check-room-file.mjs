@@ -1,5 +1,6 @@
 import puppeteer from 'puppeteer-core'
-const EXE = 'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+import { BROWSER } from './chrome-path.mjs'
+const EXE = BROWSER
 const URL = 'file:///D:/%E7%BC%A0%E6%AF%9B%E7%BA%BF/game2/%E6%AF%9B%E7%BA%BF%E5%B0%8F%E9%95%87.html?debug'
 const browser = await puppeteer.launch({ executablePath: EXE, headless: true, args: ['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader','--allow-file-access-from-files'] })
 const page = await browser.newPage()

@@ -7,8 +7,8 @@
  * 验：场景自带花坛按 E 换款扣 5、刷新保住；自己买的花坛 40 + 换款 5。
  */
 import puppeteer from 'puppeteer-core'
-const CHROME =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+import { BROWSER } from './chrome-path.mjs'
+const CHROME = BROWSER
 const URL = 'file:///D:/%E7%BC%A0%E6%AF%9B%E7%BA%BF/%E6%AF%9B%E7%BA%BF%E5%B0%8F%E9%95%87.html?debug'
 
 const browser = await puppeteer.launch({

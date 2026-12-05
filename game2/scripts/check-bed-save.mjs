@@ -6,8 +6,8 @@
  *   3. 「相邻不重样」在默认分配下成立（花坛 4.2m / 路灯 7.5m）
  */
 import puppeteer from 'puppeteer-core'
-const CHROME =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+import { BROWSER } from './chrome-path.mjs'
+const CHROME = BROWSER
 const URL = 'http://localhost:5199/?debug'
 
 const browser = await puppeteer.launch({

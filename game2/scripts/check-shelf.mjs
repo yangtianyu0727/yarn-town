@@ -9,9 +9,9 @@
  *   5. 进深不同的两款都要背板贴墙，碰撞盒跟着模型走。
  */
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const CHROME =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const CHROME = BROWSER
 const URL = 'http://localhost:5199/?debug'
 
 const browser = await puppeteer.launch({

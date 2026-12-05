@@ -12,9 +12,9 @@
  */
 import puppeteer from 'puppeteer-core'
 import { mkdir } from 'node:fs/promises'
+import { BROWSER } from './chrome-path.mjs'
 
-const CHROME =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const CHROME = BROWSER
 const URL = 'http://localhost:5201/?debug'
 const LEVEL = Number(process.argv[2] ?? 10)
 /** slow = 把飞行动画定格在某一时刻，方便截图（只看形状，不看节奏） */

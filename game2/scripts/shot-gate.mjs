@@ -2,9 +2,9 @@
  * 新石拱门的观感验收：从土路远看 → 走近 → 门洞里抬头 → 出镇回头。
  */
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const EXE =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const EXE = BROWSER
 const URL = 'file:///D:/%E7%BC%A0%E6%AF%9B%E7%BA%BF/%E6%AF%9B%E7%BA%BF%E5%B0%8F%E9%95%87.html?debug'
 
 const browser = await puppeteer.launch({

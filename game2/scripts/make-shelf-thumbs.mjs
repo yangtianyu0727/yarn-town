@@ -7,9 +7,9 @@
  */
 import { writeFileSync, mkdirSync } from 'node:fs'
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const EXE =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const EXE = BROWSER
 const URL = 'http://localhost:5199/shelfthumbs.html'
 const OUT_TS = 'D:/缠毛线/game2/src/components/shelfThumbs.ts'
 const FRAMES = 'D:/缠毛线/_frames'

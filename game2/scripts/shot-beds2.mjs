@@ -1,6 +1,7 @@
 /** 站路中心正对房子看门口花坛（yaw: forward = (-sin, -cos)） */
 import puppeteer from 'puppeteer-core'
-const CHROME = 'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+import { BROWSER } from './chrome-path.mjs'
+const CHROME = BROWSER
 const browser = await puppeteer.launch({ executablePath: CHROME, headless: true,
   args: ['--no-sandbox','--enable-unsafe-swiftshader','--use-gl=angle','--use-angle=swiftshader'] })
 const page = await browser.newPage()

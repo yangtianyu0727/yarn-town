@@ -1,6 +1,7 @@
 /** 花坛换成 GLB 之后的观感验收 */
 import puppeteer from 'puppeteer-core'
-const EXE = 'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+import { BROWSER } from './chrome-path.mjs'
+const EXE = BROWSER
 const URL = 'http://localhost:5199/?debug'
 
 const browser = await puppeteer.launch({ executablePath: EXE, headless: true,

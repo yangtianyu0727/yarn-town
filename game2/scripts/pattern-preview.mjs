@@ -9,9 +9,9 @@ import { createServer } from 'vite'
 import { writeFile, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const CHROME =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const CHROME = BROWSER
 const OUT = process.argv[2] ?? 'D:/缠毛线/game2/.tmp/patterns.png'
 /** 只画指定的几幅（逗号分隔 id），不传就全画 */
 const ONLY = (process.argv[3] ?? '').split(',').filter(Boolean)

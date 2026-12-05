@@ -8,9 +8,9 @@
  *   node scripts/check-lock-file.mjs
  */
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const EXE =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const EXE = BROWSER
 const URL =
   'file:///D:/%E7%BC%A0%E6%AF%9B%E7%BA%BF/game2/%E6%AF%9B%E7%BA%BF%E5%B0%8F%E9%95%87.html?debug'
 const SAVE_KEY = 'yarn-town-save-v1'

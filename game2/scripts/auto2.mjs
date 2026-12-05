@@ -1,7 +1,7 @@
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const EXE =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const EXE = BROWSER
 const URL = 'http://localhost:5199/'
 
 const browser = await puppeteer.launch({

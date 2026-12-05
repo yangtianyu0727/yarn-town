@@ -8,9 +8,9 @@
  * 页面里 `?debug` 就会挂上 `window.__town`，没有它单文件版拿不到场景句柄。
  */
 import puppeteer from 'puppeteer-core'
+import { BROWSER } from './chrome-path.mjs'
 
-const EXE =
-  'C:/Users/Lenovo/AppData/Local/Temp/pptr-browsers/chromium/win64-1726590/chrome-win/chrome.exe'
+const EXE = BROWSER
 const useFile = process.argv.includes('--file')
 const url = useFile ? 'file:///D:/缠毛线/game2/毛线小镇.html?debug' : 'http://localhost:5199/'
 
