@@ -39,6 +39,29 @@ let errors = []
 page.on('pageerror', (e) => errors.push('[pageerror] ' + e.message))
 page.on('console', (m) => m.type() === 'error' && errors.push('[console] ' + m.text().slice(0, 140)))
 
+/**
+ * 等槽真正稳定再决策。
+ * 球从球堆滑进槽要 220ms，落地还要再吸方块 —— 固定 740ms 常不够，
+ * 上一颗还在飞就点下一颗，两颗会几乎同时落进槽，脚本就错过了「只剩 2 格」
+ * 那个瞬间（表现为从剩 3 格一步跳到 0 格、直接判负）。
+ */
+async function waitStable() {
+  let prev = ''
+  for (let i = 0; i < 16; i++) {
+    const now = await page.evaluate(() =>
+      [
+        document.querySelectorAll('.slot.filled').length,
+        document.querySelectorAll('.yarn.small.receiving').length,
+        document.querySelectorAll('.artCell.flying').length,
+        document.querySelector('.trayHint')?.textContent?.trim() ?? '',
+      ].join('|'),
+    )
+    if (now === prev) return
+    prev = now
+    await new Promise((r) => setTimeout(r, 200))
+  }
+}
+
 const rows = []
 
 for (let lv = FROM; lv <= TO; lv++) {
@@ -104,7 +127,7 @@ for (let lv = FROM; lv <= TO; lv++) {
     if (!box) break
     await page.mouse.click(box.x, box.y)
     clicks++
-    await new Promise((r) => setTimeout(r, 740))
+    await waitStable()
   }
 
   const warn = await page.evaluate(() => {
@@ -137,7 +160,7 @@ for (let lv = FROM; lv <= TO; lv++) {
     await page.screenshot({ path: `${OUT}/scan-lv${lv}.png` })
   }
   console.log(
-    `第 ${lv} 关 ${base.name} | 格 ${base.cells} 球 ${base.balls} 色 ${base.cellColors.length} | 点 ${clicks} 颗 → ${warn.hint} | ${problems.length ? '✗ ' + problems.join('；') : '✓'}`,
+    `第 ${lv} 关 ${base.name} | 格 ${base.cells} 缠绕量 ${base.sumLeft} 球 ${base.balls} 色 ${base.cellColors.length} 图例 ${base.legend} | 点 ${clicks} 颗 → ${warn.hint} | ${problems.length ? '✗ ' + problems.join('；') : '✓'}`,
   )
 }
 

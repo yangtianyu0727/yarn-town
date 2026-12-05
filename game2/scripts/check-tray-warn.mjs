@@ -43,6 +43,25 @@ await page.click('.levelBtn')
 await page.waitForSelector('.art .artCell', { timeout: 10000 })
 await new Promise((r) => setTimeout(r, 600))
 
+
+/** 等槽稳定再决策：球在飞的时候槽的读数会滞后，两颗同时落格会错过「剩 2 格」 */
+async function waitStable() {
+  let prev = ''
+  for (let i = 0; i < 16; i++) {
+    const now = await page.evaluate(() =>
+      [
+        document.querySelectorAll('.slot.filled').length,
+        document.querySelectorAll('.yarn.small.receiving').length,
+        document.querySelectorAll('.artCell.flying').length,
+        document.querySelector('.trayHint')?.textContent?.trim() ?? '',
+      ].join('|'),
+    )
+    if (now === prev) return
+    prev = now
+    await new Promise((r) => setTimeout(r, 200))
+  }
+}
+
 await (await page.$('.trayWrap')).screenshot({ path: `${OUT}/tray-warn-before.png` })
 console.log('开局：', await page.evaluate(() => document.querySelector('.trayHint')?.textContent?.trim()))
 
@@ -72,7 +91,7 @@ for (let i = 0; i < 16; i++) {
   if (!box) break
   await page.mouse.click(box.x, box.y)
   clicks++
-  await new Promise((r) => setTimeout(r, 760))
+  await waitStable()
 }
 
 const state = await page.evaluate(() => {
