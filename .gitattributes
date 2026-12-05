@@ -1,0 +1,13 @@
+# 统一换行符，避免 Windows/macOS 混用产生整文件 diff
+* text=auto eol=lf
+
+# 二进制资源，禁止任何文本转换与行尾处理
+*.glb binary
+*.gltf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.woff binary
+*.woff2 binary

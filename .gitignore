@@ -1,0 +1,27 @@
+# ---- 依赖 ----
+/node_modules/
+/game2/node_modules/
+
+# ---- 构建产物 / 中间文件（可由源码重建，不入库）----
+/game2/dist/
+/game2/single/
+/game2/_rebuild/
+/game2/.tmp/
+/_frames/
+
+# ---- 单文件交付物（约 12MB，npm run build:single 生成）----
+# 想连成品一起纳入版本管理时，删掉下面两行即可
+/毛线小镇.html
+/game2/毛线小镇.html
+
+# ---- 日志与缓存 ----
+*.log
+*.timestamp-*.mjs
+.eslintcache
+coverage/
+.DS_Store
+Thumbs.db
+
+# ---- 编辑器 / 工具 ----
+.idea/
+.workbuddy/
