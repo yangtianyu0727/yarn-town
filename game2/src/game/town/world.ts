@@ -46,6 +46,7 @@ import {
   type TableStyle,
 } from '../design'
 import { createBuilding, spinningWheel } from './buildings'
+import { yarnify, YARN_FENCE, YARN_GROUND } from './yarn'
 import { instantiateFlower, loadFlowers, type FlowerModel } from './flowers'
 import { loadGate, type LoadedGate } from './gate'
 import { loadHouses, type LoadedHouse } from './houses'
@@ -619,6 +620,10 @@ export class TownWorld {
       roughness: 1,
       metalness: 0,
     })
+    // 草地也当织物：17 针/米（一格约 6cm），比房子疏一档。
+    // 地面是唯一一整块铺满屏幕的面，针脚跟房子一样密会在脚下糊成噪点；
+    // 疏一点反而读得出「草地是另一种针法的毛线」。bump=0 省掉梯度那三次采样。
+    yarnify(grass, YARN_GROUND)
     this.root.add(
       flat(
         TOWN.halfX * 2 + 1.6,
@@ -641,6 +646,9 @@ export class TownWorld {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     })
+    // 石板路用和草地同一套参数：它俩是连成一片的地面，针脚密度必须一致，
+    // 否则路边会出现一条「缝」—— 路是细针织、草地是粗针织，看着像两块布拼的
+    yarnify(roadMat, YARN_GROUND)
     const road = new THREE.Mesh(ribbon(this.laneCurve, LANE_WIDTH, 120, 2.1), roadMat)
     road.position.y = 0.024
     road.receiveShadow = true
@@ -1110,6 +1118,10 @@ export class TownWorld {
   private addRoadFences(list: LoadedHouse[]): void {
     const postMat = new THREE.MeshStandardMaterial({ color: 0xfdfaf2, roughness: 0.85 })
     const railMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 })
+    // 白栅栏是画面里最亮的一排东西，之前完全平滑，在一堆毛线里像塑料条。
+    // 白色最能显针脚（明暗差全落在纯色上），所以对比度压到 0.30 就够。
+    yarnify(postMat, YARN_FENCE)
+    yarnify(railMat, YARN_FENCE)
     const postGeo = new THREE.BoxGeometry(0.09, 0.72, 0.09)
     postGeo.translate(0, 0.36, 0)
 

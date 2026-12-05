@@ -18,6 +18,7 @@ import { createFurni, type FurniPalette } from './furniture'
 import { instantiateShelf, type ShelfModel } from './shelves'
 import { instantiateTable, type TableModel } from './tables'
 import type { AABB } from './player'
+import { yarnify, YARN_ROOM } from './yarn'
 
 /** 室内尺寸（米）。门永远开在本地 +Z 那一面 */
 export const ROOM = {
@@ -434,6 +435,16 @@ export function buildRoom(
   const tex = plankTexture(style.floor)
   tex.repeat.set(w / 1.4, d / 1.4)
   const floorMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.72 })
+
+  // 屋内所有大面（墙、墙裙、顶、门、地板、地垫）一起裹毛线。
+  // 不裹的话，院子里是织物、推门进屋突然变成光滑乳胶漆墙，那一下特别跳。
+  // 家具、书架、桌子各自的 loader 已经在自己的入口处理了，这里只管建筑面。
+  //
+  // 必须写在 floorMat 之后：地板材质是这行上面才声明的，
+  // 早一行引用就是 TDZ（ReferenceError: Cannot access before initialization）。
+  for (const m of [wallMat, dadoMat, ceilMat, doorMat, floorMat, matMat]) {
+    yarnify(m, YARN_ROOM)
+  }
   group.add(box(w + wall * 2, 0.12, d + wall * 2, floorMat, 0, floorY - 0.06, 0))
 
   /* 墙：三面开窗（正对门那面居中、两侧错开），前墙开门 */

@@ -20,6 +20,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { TABLES, TABLE_ORDER, type TableStyle } from '../design'
 import { readGltf } from './houses'
+import { yarnify, YARN_PROP } from './yarn'
 
 import urlDesk from '@/assets/tables/desk.glb?url'
 import urlNightstand from '@/assets/tables/nightstand.glb?url'
@@ -125,6 +126,8 @@ async function build(loader: GLTFLoader, style: TableStyle): Promise<TableModel>
       std.metalness = Math.min(std.metalness, 0.1)
       std.roughness = Math.max(std.roughness, 0.6)
       std.envMapIntensity = 0.5
+      // 桌子同上；桌面是平的，针脚在平光下最容易被看穿，这里靠 bump 撑住
+      yarnify(std, YARN_PROP)
       for (const tex of [std.map, std.normalMap, std.roughnessMap, std.emissiveMap]) {
         if (tex) {
           tex.anisotropy = maxAniso
