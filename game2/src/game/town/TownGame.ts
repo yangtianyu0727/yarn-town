@@ -1,0 +1,1017 @@
+/**
+ * 小镇场景编排：相机双模式切换、建造生长动画、拾取、玩家交互
+ */
+import * as THREE from 'three'
+import { BUILDING_FOOTPRINT } from './buildings'
+import { setFlowerAnisotropy } from './flowers'
+import { setMaxAnisotropy } from './houses'
+import { setLampAnisotropy } from './lamps'
+import { setShelfAnisotropy } from './shelves'
+import { setTableAnisotropy } from './tables'
+import { Player, type AABB } from './player'
+import type { BuiltRoom } from './rooms'
+import { TownWorld } from './world'
+import {
+  GATE,
+  PLOT_BY_ID,
+  SLOT_ORDER,
+  TOWN,
+  type BuildingId,
+  type DecorKind,
+  type DecorPlacement,
+  type DecorStyle,
+  type FlowerStyle,
+  type FurniId,
+  type LampStyle,
+  type ShelfStyle,
+  type TableStyle,
+} from '../design'
+
+export type CameraMode = 'fps' | 'god'
+
+export interface TownState {
+  built: Record<string, BuildingId>
+  activeIds: string[]
+}
+
+export interface TownCallbacks {
+  onNearPlot?: (plotId: string | null) => void
+  /** 走到某扇门前（id / 房名），离开时传 null */
+  /** 站到某扇门口。need > 0 表示这扇门还锁着（还差几关） */
+  onNearDoor?: (houseId: string | null, name: string | null, need: number) => void
+  /** 锁着的门被按了空格 —— need 是还差几关 */
+  onDoorLocked?: (houseId: string, name: string, need: number) => void
+  /** 站到村道边某处空花池旁（id），离开时传 null */
+  onNearDecor?: (spotId: string | null) => void
+  /** 站到某处已经种/立好的装饰前（花坛或路灯），离开时传 null */
+  onNearItem?: (
+    id: string | null,
+    kind: DecorKind | null,
+    style: DecorStyle | null,
+  ) => void
+  /**
+   * 场景自带的花坛按算法分完款了。
+   *
+   * 新档没有款式存档，只能先算一版；算完交给 store 落盘，
+   * 否则玩家换过的款下次启动就被算法覆盖回去。
+   */
+  onBedsSettled?: (styles: Record<string, FlowerStyle>) => void
+  /** 街边那几盏灯的款式同理 */
+  onLampsSettled?: (styles: Record<string, LampStyle>) => void
+  /** 进屋 / 出门完成 */
+  onRoomChange?: (room: { id: string; name: string; wood: string } | null) => void
+  /** 切换房屋时压一层黑场（外壳藏/显的那一下要用它盖住） */
+  onRoomFade?: (on: boolean) => void
+  onModeChange?: (mode: CameraMode) => void
+  onSelectPlot?: (plotId: string | null) => void
+  onLockChange?: (locked: boolean) => void
+  onLockBlocked?: () => void
+}
+
+interface Transition {
+  t: number
+  dur: number
+  fromP: THREE.Vector3
+  fromQ: THREE.Quaternion
+  toP: THREE.Vector3
+  toQ: THREE.Quaternion
+  onDone: () => void
+}
+
+// 户外半球光 1.05 → 1.28：房子的背光面和屋檐下原本黑成一片，
+// 用户说「这几个房子有点暗」。半球光是补这个的，比拉曝光温和（不会把草地烧白）。
+const HEMI_OUT = 1.28
+// 室内压到 0.34：外面亮了，室内不跟着抬一点会显得发灰
+const HEMI_IN = 0.34
+
+const GOD_PITCH = 0.58
+const GOD_RADIUS = 38.5
+const GOD_TARGET = new THREE.Vector3(0, 0, -1.5)
+
+function easeInOut(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
+}
+
+function easeOutBack(t: number): number {
+  const c1 = 1.5
+  const c3 = c1 + 1
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2)
+}
+
+export class TownGame {
+  private readonly renderer: THREE.WebGLRenderer
+  private readonly scene = new THREE.Scene()
+  private readonly camera: THREE.PerspectiveCamera
+  private readonly world: TownWorld
+  private readonly player = new Player()
+  private readonly keys = new Set<string>()
+  private readonly raycaster = new THREE.Raycaster()
+  private lastTime = 0
+
+  private obstacles: AABB[] = []
+  private growing: { obj: THREE.Object3D; t: number }[] = []
+  private transition: Transition | null = null
+  private mode: CameraMode = 'fps'
+  private nearPlot: string | null = null
+  private nearDoor: string | null = null
+  /** 门口那扇门还差几关（0 = 能进）。跟着 nearDoor 一起更新 */
+  private nearNeed = 0
+  /**
+   * 由外部注入的「这扇门还差几关」。
+   *
+   * 通关进度存在 pinia 里，游戏内核不该直接读 store —— 用回调注入，
+   * 这样 game 只认一个函数，换存档格式也不用动这里。
+   */
+  private doorNeed: ((houseId: string) => number) | null = null
+  /** 屋里的家具 / 街边的装饰 / 场景花坛的款式，同样是注入进来的「当前状态」读取器 */
+  private furniState: (() => Record<string, FurniId>) | null = null
+  private decorState: (() => Record<string, DecorPlacement>) | null = null
+  private bedState: (() => Record<string, FlowerStyle>) | null = null
+  private lampState: (() => Record<string, LampStyle>) | null = null
+  private shelfState: (() => Record<string, ShelfStyle>) | null = null
+  private tableState: (() => Record<string, TableStyle>) | null = null
+  /** 站在哪处空花池旁边（null = 不在） */
+  private nearDecor: string | null = null
+  /** 站在哪处种好的装饰前（null = 不在） */
+  private nearItem: string | null = null
+  private nearItemKind: DecorKind | null = null
+  /** 那一处现在是哪一款 —— 换完款要当场把提示刷新 */
+  private nearItemStyle: DecorStyle | null = null
+  /** 当前所在的房间；null = 在街上 */
+  private inside: BuiltRoom | null = null
+  private roomBoxes: AABB[] = []
+  /** 黑场盖住之后要执行的那一步（藏外壳、瞬移、亮屋子） */
+  private roomPending: (() => void) | null = null
+  /** 黑场盖满的时刻（performance.now）。用真时间算，别累加 dt —— 掉帧时 dt 会被 clamp，0.2 秒会拖成一秒多 */
+  private roomUntil = 0
+  private godYaw = 0
+  private raf = 0
+  private downAt = { x: 0, y: 0 }
+  private dragMoved = 0
+  private dragging = false
+  private lockBlocked = false
+  private lockState = false
+  /** 半球光：进屋要压暗（屋里没天空，只剩草绿的地面色会把墙染绿） */
+  private hemi!: THREE.HemisphereLight
+  private disposed = false
+
+  paused = false
+
+  constructor(
+    private readonly host: HTMLElement,
+    private readonly getState: () => TownState,
+    private readonly cb: TownCallbacks = {},
+  ) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    this.renderer.shadowMap.enabled = true
+    this.renderer.shadowMap.type = THREE.PCFShadowMap
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping
+    // 1.06：配合半球光抬一点整体亮度，草和天空仍在安全范围内
+    this.renderer.toneMappingExposure = 1.06
+    this.renderer.domElement.style.display = 'block'
+    this.renderer.domElement.style.width = '100%'
+    this.renderer.domElement.style.height = '100%'
+    host.appendChild(this.renderer.domElement)
+
+    this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 500)
+    this.camera.position.set(this.player.position.x, this.player.eyeHeight, this.player.position.z)
+
+    // 房子是 1024 贴图，斜着看必须靠各向异性才不糊；等级按显卡能力给
+    const aniso = this.renderer.capabilities.getMaxAnisotropy()
+    setMaxAnisotropy(aniso)
+    setFlowerAnisotropy(aniso)
+    setLampAnisotropy(aniso)
+    setShelfAnisotropy(aniso)
+    setTableAnisotropy(aniso)
+
+    this.setupLights()
+    this.world = new TownWorld(this.scene)
+    this.addWheelObstacle()
+    this.addHouseObstacles()
+    this.addGateObstacles()
+    this.addFenceObstacles()
+    this.resize()
+    this.syncFromState(false)
+    // 花坛按算法分完款 → 交给 store 落盘（新档才有这一步，老档以存档为准）
+    void this.world.bedsReady.then(() => {
+      if (this.disposed) return
+      const styles = this.world.defaultBedStyles
+      if (Object.keys(styles).length > 0) this.cb.onBedsSettled?.({ ...styles })
+    })
+    // 路灯同理，晚一步（花坛那批模型之后才加载）
+    void this.world.lampsReady.then(() => {
+      if (this.disposed) return
+      const styles = this.world.defaultLampStyles
+      if (Object.keys(styles).length > 0) this.cb.onLampsSettled?.({ ...styles })
+    })
+    this.bindEvents()
+    this.loop()
+
+    // 调试用：开发模式，或者打开页面时带上 ?debug，就能在控制台里摆相机截图
+    // （单文件版没有构建期判断，只能靠这个开关，用来验证打包后的东西）
+    if (import.meta.env.DEV || window.location.search.includes('debug')) {
+      ;(window as unknown as { __town?: TownGame }).__town = this
+    }
+  }
+
+  /** 仅开发用：把玩家（也就是相机）挪到指定位置并转向 */
+  debugPose(x: number, z: number, yaw: number, pitch = -0.05): void {
+    this.player.position.set(x, 0, z)
+    this.player.yaw = yaw
+    this.player.pitch = pitch
+  }
+
+  /* ------------------------------------------------------ 初始化 */
+
+  private setupLights(): void {
+    this.hemi = new THREE.HemisphereLight(0xe7f4ff, 0x93a86a, HEMI_OUT)
+    this.scene.add(this.hemi)
+
+    const sun = new THREE.DirectionalLight(0xfff2da, 2.05)
+    sun.position.set(28, 42, 22)
+    sun.castShadow = true
+    sun.shadow.mapSize.set(2048, 2048)
+    sun.shadow.camera.left = -44
+    sun.shadow.camera.right = 44
+    sun.shadow.camera.top = 44
+    sun.shadow.camera.bottom = -44
+    sun.shadow.camera.near = 1
+    sun.shadow.camera.far = 150
+    sun.shadow.bias = -0.0006
+    sun.shadow.normalBias = 0.02
+    this.scene.add(sun)
+
+    // 补光 0.35 → 0.55：太阳在 +X+Z 一侧，门朝街的那几面全靠这盏兜住
+    const fill = new THREE.DirectionalLight(0xd6e4ff, 0.55)
+    fill.position.set(-30, 18, -26)
+    this.scene.add(fill)
+  }
+
+  private bindEvents(): void {
+    window.addEventListener('resize', this.resize)
+    window.addEventListener('keydown', this.onKeyDown)
+    window.addEventListener('keyup', this.onKeyUp)
+    document.addEventListener('pointerlockchange', this.onLockChange)
+    document.addEventListener('pointerlockerror', this.onLockError)
+    document.addEventListener('mousemove', this.onMouseMove)
+    const el = this.renderer.domElement
+    el.addEventListener('pointerdown', this.onPointerDown)
+    el.addEventListener('pointerleave', this.onPointerLeave)
+    window.addEventListener('pointerup', this.onPointerUp)
+    window.addEventListener('blur', this.onPointerLeave)
+  }
+
+  private onPointerLeave = (): void => {
+    this.dragging = false
+    this.player.stop()
+  }
+
+  /* ------------------------------------------------------ 状态同步 */
+
+  syncFromState(animate: boolean): void {
+    const st = this.getState()
+    for (const [plotId, bid] of Object.entries(st.built)) {
+      const v = this.world.plots.get(plotId)
+      if (!v || v.built) continue
+      const g = this.world.showBuilding(plotId, bid)
+      if (!g) continue
+      this.addObstacle(plotId, bid)
+      if (animate) {
+        g.scale.set(1, 0.02, 1)
+        this.growing.push({ obj: g, t: 0 })
+      }
+    }
+    this.world.setHighlight(this.nearPlot, st.activeIds)
+    // 当前区里第一块还没建的，就是「下一步该建的地方」，给它立一根光柱
+    this.world.setBeacon(st.activeIds[0] ?? null)
+  }
+
+  private addObstacle(plotId: string, bid: BuildingId): void {
+    const def = PLOT_BY_ID[plotId]
+    const fp = BUILDING_FOOTPRINT[bid]
+    if (!def || !fp) return
+    const swapped = Math.abs(Math.sin(def.rotY)) > 0.5
+    const hw = swapped ? fp.hd : fp.hw
+    const hd = swapped ? fp.hw : fp.hd
+    this.obstacles.push({
+      minX: def.x - hw,
+      maxX: def.x + hw,
+      minZ: def.z - hd,
+      maxZ: def.z + hd,
+    })
+  }
+
+  /** 进门右手边的纺车，撞得住 */
+  private addWheelObstacle(): void {
+    this.obstacles.push({ minX: 3.5, maxX: 6.5, minZ: 13.8, maxZ: 16.2 })
+  }
+
+  /**
+   * 六栋房子的碰撞盒。房子是异步加载的，尺寸要等模型量出来才知道 ——
+   * 所以拿到结果再补，加载失败就一栋也不加（宁可穿模也别拿错尺寸挡住路）。
+   */
+  private addHouseObstacles(): void {
+    void this.world.housesReady.then((list) => {
+      if (this.disposed) return
+      for (const h of list) {
+        // 略小于视觉占地，玩家可以贴着墙根走过去
+        const hw = Math.max(1.1, h.halfX - 0.35)
+        const hd = Math.max(1.1, h.halfZ - 0.35)
+        this.obstacles.push({
+          minX: h.def.x - hw,
+          maxX: h.def.x + hw,
+          minZ: h.def.z - hd,
+          maxZ: h.def.z + hd,
+        })
+      }
+      // 房间是房子加载完才建出来的 —— 存档里买的家具要在这之后再摆一遍
+      if (this.furniState) this.syncFurni(this.furniState())
+
+      // 花坛比房子还晚一步（要等四个 GLB 下完才算得出碰撞盒），单独等
+      void this.world.bedsReady.then(() => {
+        if (this.disposed) return
+        for (const b of this.world.bedBoxes) this.obstacles.push(b)
+      })
+      // 路灯再晚一步（花坛那批之后才加载）
+      void this.world.lampsReady.then(() => {
+        if (this.disposed) return
+        for (const b of this.world.lampBoxes) this.obstacles.push(b)
+      })
+      // 书架最后到（屋里的东西，晚一步没人看得见）—— 到了要重算屋里的碰撞盒，
+      // 否则先用程序化书架量的那个盒子会一直留在那儿
+      void this.world.shelvesReady.then(() => {
+        if (this.disposed) return
+        this.refreshRoomBoxes()
+      })
+      // 桌子比书架还晚一步：同样要重算 —— 兜底的方桌配椅占地 0.92，
+      // 换成书桌只有 0.49 深，不重算的话玩家会撞在一圈空气上
+      void this.world.tablesReady.then(() => {
+        if (this.disposed) return
+        this.refreshRoomBoxes()
+      })
+    })
+  }
+
+  /**
+   * 南门拱门**故意不加碰撞盒**。
+   *
+   * 这个模型是花园拱门，量下来的门洞净宽只有 1.24m，而玩家碰撞半径是 0.42m ——
+   * 左右各只剩 0.2m 余量，真按柱子的位置加盒子，玩家会在门口来回被弹，
+   * 体验比穿模糟得多。
+   *
+   * 所以门洞完全开放：玩家自然走中线就能穿过（0.84m 直径 < 1.24m），
+   * 走偏了最多蹭进柱子边上的藤蔓里 —— 这模型本来就是爬满藤的花拱，
+   * 蹭一下不像穿墙。两侧的围栏碰撞（addFenceObstacles）仍然在，
+   * 玩家不会从缺口之外绕进院子。
+   */
+  private addGateObstacles(): void {
+    void this.world.gateReady.then((gate) => {
+      if (!gate) return
+      // 挡住石拱两侧的墙身，但**从门洞净宽再往外让 10cm 起挡**。
+      // 上一版是按 halfX * 0.88 挡的（1.84m 处），比实际洞宽宽出太多，
+      // 玩家能斜着走进柱子肚子里 —— 现在是贴着洞边挡，走中间不会撞。
+      const z = TOWN.halfZ
+      const half = gate.halfZ + 0.1
+      const inner = gate.halfOpening + 0.1
+      this.obstacles.push(
+        { minX: -gate.halfX - 0.1, maxX: -inner, minZ: z - half, maxZ: z + half },
+        { minX: inner, maxX: gate.halfX + 0.1, minZ: z - half, maxZ: z + half },
+      )
+    })
+  }
+
+  /**
+   * 院墙也要撞得住 —— 不然从院外的土路可以直接走进镇子（出生点在门外）。
+   * 南面按门洞宽度断开，玩家只能从门口进。
+   */
+  private addFenceObstacles(): void {
+    const hx = TOWN.halfX
+    const hz = TOWN.halfZ
+    const t = 0.32
+    const gate = GATE.halfWidth + 0.5
+    this.obstacles.push(
+      { minX: -hx - t, maxX: hx + t, minZ: -hz - t, maxZ: -hz + t },
+      { minX: -hx - t, maxX: -hx + t, minZ: -hz - t, maxZ: hz + t },
+      { minX: hx - t, maxX: hx + t, minZ: -hz - t, maxZ: hz + t },
+      { minX: -hx - t, maxX: -gate, minZ: hz - t, maxZ: hz + t },
+      { minX: gate, maxX: hx + t, minZ: hz - t, maxZ: hz + t },
+    )
+  }
+
+  /* ------------------------------------------------------ 相机 */
+
+  private godPose(): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+    const cp = Math.cos(GOD_PITCH)
+    const pos = new THREE.Vector3(
+      Math.sin(this.godYaw) * cp * GOD_RADIUS,
+      Math.sin(GOD_PITCH) * GOD_RADIUS,
+      Math.cos(this.godYaw) * cp * GOD_RADIUS,
+    )
+    const m = new THREE.Matrix4()
+    m.lookAt(pos, GOD_TARGET, new THREE.Vector3(0, 1, 0))
+    return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) }
+  }
+
+  private startTransition(toP: THREE.Vector3, toQ: THREE.Quaternion, dur: number, onDone: () => void): void {
+    this.transition = {
+      t: 0,
+      dur,
+      fromP: this.camera.position.clone(),
+      fromQ: this.camera.quaternion.clone(),
+      toP,
+      toQ,
+      onDone,
+    }
+  }
+
+  enterGod(): void {
+    if (this.mode === 'god' || this.inside || this.roomPending) return
+    this.mode = 'god'
+    this.dragging = false
+    this.player.stop()
+    this.nearPlot = null
+    this.cb.onNearPlot?.(null)
+    if (document.pointerLockElement) document.exitPointerLock()
+    const pose = this.godPose()
+    this.startTransition(pose.pos, pose.quat, 1.15, () => {
+      this.cb.onModeChange?.('god')
+    })
+  }
+
+  exitGod(): void {
+    if (this.mode === 'fps') return
+    this.mode = 'fps'
+    this.dragging = false
+    this.cb.onSelectPlot?.(null)
+    const p = new THREE.Vector3(this.player.position.x, this.player.eyeHeight, this.player.position.z)
+    const e = new THREE.Euler(this.player.pitch, this.player.yaw, 0, 'YXZ')
+    const q = new THREE.Quaternion().setFromEuler(e)
+    this.startTransition(p, q, 0.95, () => {
+      this.cb.onModeChange?.('fps')
+    })
+  }
+
+  getMode(): CameraMode {
+    return this.mode
+  }
+
+  /* ------------------------------------------------------ 进屋 / 出门 */
+
+  /**
+   * 进屋。
+   *
+   * 三个动作必须同时发生，不然会穿帮：藏外壳、亮室内、把玩家挪到门内。
+   * 所以中间垫一层黑场 —— 0.2 秒全黑时做完这三件事，再慢慢亮起来，
+   * 玩家看到的就是「推门、屋里一暗、再亮起来就进来了」。
+   */
+  enterRoom(houseId: string): void {
+    if (this.inside || this.mode !== 'fps' || this.transition || this.roomPending) return
+    const room = this.world.rooms.get(houseId)
+    if (!room) return
+
+    // 门锁着就只回调一句提示，什么都不做 ——
+    // 连黑场都不该闪，闪一下再退回来会让人以为「进去了又被赶出来」
+    const need = this.doorNeed?.(houseId) ?? 0
+    if (need > 0) {
+      this.cb.onDoorLocked?.(houseId, room.def.name, need)
+      return
+    }
+
+    this.player.stop()
+    this.cb.onRoomFade?.(true)
+    this.roomUntil = performance.now() + 200
+    this.roomPending = () => {
+      room.shell.visible = false
+      room.group.visible = true
+      this.inside = room
+      this.roomBoxes = room.allBoxes()
+      this.hemi.intensity = HEMI_IN
+      this.player.position.set(room.inside.x, 0, room.inside.z)
+      this.player.yaw = room.inside.yaw
+      // 进屋第一眼要看见地板，但眼高 1.42 下 -0.14 会像在低头找东西
+      this.player.pitch = -0.1
+      this.nearDoor = null
+      this.nearNeed = 0
+      this.cb.onNearDoor?.(null, null, 0)
+      this.cb.onRoomChange?.({ id: room.def.id, name: room.def.name, wood: room.wood })
+      this.cb.onRoomFade?.(false)
+    }
+  }
+
+  /** 出门：反过来做一遍，落在门口石阶外 1.3m，面朝街道 */
+  exitRoom(): void {
+    if (!this.inside || this.roomPending) return
+    const room = this.inside
+    this.player.stop()
+    this.cb.onRoomFade?.(true)
+    this.roomUntil = performance.now() + 200
+    this.roomPending = () => {
+      room.group.visible = false
+      room.shell.visible = true
+      this.inside = null
+      this.roomBoxes = []
+      this.hemi.intensity = HEMI_OUT
+      this.player.position.set(room.outside.x, 0, room.outside.z)
+      this.player.yaw = room.outside.yaw
+      this.player.pitch = -0.02
+      this.cb.onRoomChange?.(null)
+      this.cb.onRoomFade?.(false)
+      this.detectDoor()
+    }
+  }
+
+  isInside(): boolean {
+    return this.inside !== null
+  }
+
+  /** 当前站在哪扇门口（没在门口就是 null） */
+  getNearDoor(): string | null {
+    return this.nearDoor
+  }
+
+  /**
+   * 注入「这扇门还差几关」的判定。
+   *
+   * 传一个函数进来而不是一个快照，是因为通关数是随时变的 ——
+   * 玩家刚通关、结算完回到镇上，走到下一栋门口就该立刻是开着的。
+   */
+  setDoorNeed(fn: (houseId: string) => number): void {
+    this.doorNeed = fn
+    // 站在门口时改门槛（比如刚通关回来），提示要立刻跟着变
+    if (this.nearDoor && !this.inside) {
+      const need = fn(this.nearDoor)
+      if (need !== this.nearNeed) {
+        this.nearNeed = need
+        const room = this.world.rooms.get(this.nearDoor)
+        this.cb.onNearDoor?.(this.nearDoor, room ? room.def.name : '', need)
+      }
+    }
+  }
+
+  /* ------------------------------------------------------ 家具 / 装饰 */
+
+  /**
+   * 注入「屋里摆了什么、街边种了什么」。
+   *
+   * 跟门一样传函数而不是快照 —— 玩家刚花完宝石就得当场长出来，
+   * 不能等下次进屋或者刷新页面才看见。
+   */
+  setDecorState(
+    furni: () => Record<string, FurniId>,
+    decor: () => Record<string, DecorPlacement>,
+    beds: () => Record<string, FlowerStyle>,
+    lamps: () => Record<string, LampStyle>,
+    shelves: () => Record<string, ShelfStyle>,
+    tables: () => Record<string, TableStyle>,
+  ): void {
+    this.furniState = furni
+    this.decorState = decor
+    this.bedState = beds
+    this.lampState = lamps
+    this.shelfState = shelves
+    this.tableState = tables
+    // 款式要先灌进去，再摆家具 —— 不然第一帧的书架 / 桌子用的是兜底款
+    this.syncShelves(shelves())
+    this.syncTables(tables())
+    this.syncFurni(furni())
+    this.syncDecor(decor())
+    this.syncBeds(beds())
+    this.syncLamps(lamps())
+  }
+
+  /**
+   * 把六个房间里的家具对齐到存档状态。
+   *
+   * 只动「该摆的和现在摆的不一样」的那些位 —— 全量重建的话，
+   * 买一件桌子会把另外三件已经摆好的也拆了重拼，闪一下。
+   */
+  syncFurni(map: Record<string, FurniId>): void {
+    for (const [houseId, room] of this.world.rooms) {
+      for (const slot of SLOT_ORDER) {
+        const want = map[`${houseId}:${slot}`] ?? null
+        const now = room.furni.get(slot) ?? null
+        // 书架 / 桌子还得多比一项款式：位子上都是「书架」「桌子」，
+        // 但换了一款也得重摆，光比 furni 那张表看不出来
+        const restyle =
+          (want === 'shelf' && room.shelfStyleNow() !== (this.shelfState?.()[houseId] ?? null)) ||
+          (want === 'table' && room.tableStyleNow() !== (this.tableState?.()[houseId] ?? null))
+        if (want === now && !restyle) continue
+        room.placeFurni(slot, want)
+      }
+    }
+    this.refreshRoomBoxes()
+  }
+
+  /**
+   * 种花坛 / 立路灯 / 换款式。
+   *
+   * `kind` 已经有值的那几处不能再建（不然买第二次会叠一丛），
+   * 但**款式可以变** —— 玩家刚花 5 颗宝石换了款，得当场看见，
+   * 不能等下次刷新。
+   */
+  syncDecor(map: Record<string, DecorPlacement>): void {
+    for (const [spotId, p] of Object.entries(map)) {
+      const v = this.world.decorSpots.get(spotId)
+      if (!v) continue
+
+      if (!v.kind) {
+        this.world.placeDecor(spotId, p.kind, p.style ?? null)
+        // 花坛模型 1.0–1.5m 宽，取 0.62 当半宽；路灯底座窄，0.26 就够。
+        // 这两处由 world 里的碰撞盒精确管着（换款会跟着改），这里只是兜底 ——
+        // 模型还没加载完的那零点几秒也得挡得住人
+        const half = p.kind === 'flower' ? 0.62 : 0.26
+        this.obstacles.push({
+          minX: v.def.x - half,
+          maxX: v.def.x + half,
+          minZ: v.def.z - half,
+          maxZ: v.def.z + half,
+        })
+        continue
+      }
+
+      // 已经建好的：款式不一样就换（两种都能换）
+      if (p.style && v.style !== p.style) {
+        this.world.setNodeStyle(spotId, p.style)
+      }
+    }
+  }
+
+  /** 场景自带那 17 处花坛的款式（换款后从存档推回来） */
+  syncBeds(map: Record<string, FlowerStyle>): void {
+    // 新档这里还是空的 —— 让 world 先用算法分一版，分完再回填
+    if (Object.keys(map).length === 0) return
+    this.world.setBedStyles(map)
+  }
+
+  /** 街边自带那几盏灯的款式 */
+  syncLamps(map: Record<string, LampStyle>): void {
+    if (Object.keys(map).length === 0) return
+    this.world.setLampStyles(map)
+  }
+
+  /**
+   * 屋里书架换成存档里那一款。
+   *
+   * 玩家在布置面板上点了另一款：store 改完 → 这里灌给 world → 房间整面重摆。
+   * 不能等下次进屋才换，那是花了 5 颗宝石之后最难受的一秒。
+   */
+  syncShelves(map: Record<string, ShelfStyle>): void {
+    this.world.setShelfStyles(map)
+    this.refreshRoomBoxes()
+  }
+
+  /**
+   * 屋里桌子换成存档里那一款。
+   *
+   * 跟 `syncShelves` 同一条路：store 改完 → 灌给 world → 房间重摆 → 重算碰撞盒。
+   * 换款式时那位子上的家具 id 还是 'table'，光比 `furni` 那张表看不出来，
+   * 所以在 `syncFurni` 里额外比一次 `tableStyleNow()`。
+   */
+  syncTables(map: Record<string, TableStyle>): void {
+    this.world.setTableStyles(map)
+    this.refreshRoomBoxes()
+  }
+
+  /** 家具一动，屋里的碰撞盒跟着重算（不然新买的书架能穿过去） */
+  private refreshRoomBoxes(): void {
+    if (this.inside) this.roomBoxes = this.inside.allBoxes()
+  }
+
+  /* ------------------------------------------------------ 事件 */
+
+  private resize = (): void => {
+    const w = this.host.clientWidth || window.innerWidth
+    const h = this.host.clientHeight || window.innerHeight
+    this.renderer.setSize(w, h, false)
+    this.camera.aspect = w / Math.max(1, h)
+    this.camera.updateProjectionMatrix()
+  }
+
+  private onKeyDown = (e: KeyboardEvent): void => {
+    const k = e.key.toLowerCase()
+    if (['w', 'a', 's', 'd', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      this.keys.add(k)
+    }
+  }
+
+  private onKeyUp = (e: KeyboardEvent): void => {
+    this.keys.delete(e.key.toLowerCase())
+  }
+
+  private onLockChange = (): void => {
+    this.lockState = Boolean(document.pointerLockElement)
+    this.cb.onLockChange?.(this.lockState)
+  }
+
+  /** 浏览器拒绝指针锁定时退回「按住拖动看四周」，并通知 UI 换提示文案 */
+  private onLockError = (): void => {
+    this.lockBlocked = true
+    this.cb.onLockBlocked?.()
+  }
+
+  private onMouseMove = (e: MouseEvent): void => {
+    if (this.paused) return
+    if (this.mode === 'fps') {
+      // 指针锁定优先；锁定不可用时，按住鼠标左键拖动同样能转视角
+      const locked = Boolean(document.pointerLockElement)
+      if (locked || this.dragging) {
+        this.player.applyLook(e.movementX, e.movementY)
+        if (locked !== this.lockState) {
+          this.lockState = locked
+          this.cb.onLockChange?.(locked)
+        }
+      }
+      return
+    }
+    if (this.dragging) {
+      this.godYaw -= e.movementX * 0.005
+      this.dragMoved += Math.abs(e.movementX) + Math.abs(e.movementY)
+    }
+  }
+
+  private onPointerDown = (e: PointerEvent): void => {
+    this.downAt = { x: e.clientX, y: e.clientY }
+    this.dragMoved = 0
+    this.dragging = true
+    if (this.mode === 'fps' && !document.pointerLockElement && !this.lockBlocked) {
+      try {
+        const p = this.renderer.domElement.requestPointerLock() as unknown as
+          | Promise<void>
+          | undefined
+        if (p && typeof p.catch === 'function') p.catch(() => this.onLockError())
+      } catch {
+        this.onLockError()
+      }
+    }
+  }
+
+  private onPointerUp = (e: PointerEvent): void => {
+    this.dragging = false
+    const wasGod = this.mode === 'god'
+    const dist = Math.hypot(e.clientX - this.downAt.x, e.clientY - this.downAt.y)
+    const dragged = this.dragMoved > 8 || dist > 8
+    if (!wasGod || dragged) return
+
+    const rect = this.renderer.domElement.getBoundingClientRect()
+    const ndc = new THREE.Vector2(
+      ((e.clientX - rect.left) / rect.width) * 2 - 1,
+      -((e.clientY - rect.top) / rect.height) * 2 + 1,
+    )
+    this.raycaster.setFromCamera(ndc, this.camera)
+    const hits = this.raycaster.intersectObjects(this.world.pickMeshes, false)
+    const id = hits.length > 0 ? (hits[0]?.object.userData.plotId as string | undefined) : undefined
+    this.cb.onSelectPlot?.(id ?? null)
+  }
+
+  /* ------------------------------------------------------ 主循环 */
+
+  private loop = (): void => {
+    if (this.disposed) return
+    this.raf = requestAnimationFrame(this.loop)
+    const now = performance.now()
+    const dt = this.lastTime === 0 ? 0.016 : Math.min(0.05, (now - this.lastTime) / 1000)
+    this.lastTime = now
+
+    this.updateGrowing(dt)
+    this.updateTransition(dt)
+    this.updateRoomFade()
+    this.world.update(dt)
+
+    if (!this.transition) {
+      if (this.mode === 'fps') {
+        const boxes = this.inside ? this.roomBoxes : this.obstacles
+        if (!this.paused) this.player.update(dt, this.keys, boxes)
+        this.player.writeCamera(this.camera)
+        if (!this.paused) {
+          this.detectNear()
+          this.detectDoor()
+          this.detectPicks()
+        }
+      } else {
+        const pose = this.godPose()
+        this.camera.position.copy(pose.pos)
+        this.camera.quaternion.copy(pose.quat)
+      }
+    }
+
+    this.world.setHighlight(this.nearPlot, this.getState().activeIds)
+    this.renderer.render(this.scene, this.camera)
+  }
+
+  private updateTransition(dt: number): void {
+    const tr = this.transition
+    if (!tr) return
+    tr.t = Math.min(1, tr.t + dt / tr.dur)
+    const k = easeInOut(tr.t)
+    this.camera.position.lerpVectors(tr.fromP, tr.toP, k)
+    this.camera.quaternion.slerpQuaternions(tr.fromQ, tr.toQ, k)
+    if (tr.t >= 1) {
+      this.transition = null
+      tr.onDone()
+    }
+  }
+
+  /** 黑场盖满之后做切换（藏外壳 / 亮屋子 / 挪人），然后再亮回来 */
+  private updateRoomFade(): void {
+    if (!this.roomPending) return
+    if (performance.now() < this.roomUntil) return
+    const step = this.roomPending
+    this.roomPending = null
+    step()
+  }
+
+  private updateGrowing(dt: number): void {
+    if (this.growing.length === 0) return
+    for (let i = this.growing.length - 1; i >= 0; i--) {
+      const g = this.growing[i]
+      if (!g) continue
+      g.t += dt / 0.85
+      if (g.t >= 1) {
+        g.obj.scale.set(1, 1, 1)
+        this.growing.splice(i, 1)
+      } else {
+        g.obj.scale.set(1, Math.max(0.02, easeOutBack(g.t)), 1)
+      }
+    }
+  }
+
+  /** 找出脚下最近的可建地块 */
+  private detectNear(): void {
+    // 在屋里的时候不算地块 —— 隔着墙给你亮一个「按 E 规划」会很离谱
+    if (this.inside) {
+      if (this.nearPlot !== null) {
+        this.nearPlot = null
+        this.cb.onNearPlot?.(null)
+      }
+      return
+    }
+    const st = this.getState()
+    let best: string | null = null
+    let bestD = 3.2
+    const px = this.player.position.x
+    const pz = this.player.position.z
+    for (const id of st.activeIds) {
+      const v = this.world.plots.get(id)
+      if (!v || v.built) continue
+      const dx = Math.max(0, Math.abs(px - v.def.x) - 2.4)
+      const dz = Math.max(0, Math.abs(pz - v.def.z) - 2.4)
+      const d = Math.hypot(dx, dz)
+      if (d < bestD) {
+        bestD = d
+        best = id
+      }
+    }
+    if (best !== this.nearPlot) {
+      this.nearPlot = best
+      this.cb.onNearPlot?.(best)
+    }
+  }
+
+  /**
+   * 找出离得最近的那扇门。
+   *
+   * 两条判断缺一不可：距离 2.2m 以内，而且人得站在**门外侧** ——
+   * 只按距离算的话，贴着房子背面走也会跳出「进屋」提示。
+   */
+  private detectDoor(): void {
+    const idle = this.mode !== 'fps' || this.inside !== null || this.roomPending !== null
+    if (idle) {
+      if (this.nearDoor !== null) {
+        this.nearDoor = null
+        this.nearNeed = 0
+        this.cb.onNearDoor?.(null, null, 0)
+      }
+      return
+    }
+
+    const px = this.player.position.x
+    const pz = this.player.position.z
+    let best: BuiltRoom | null = null
+    let bestD = 2.2
+    for (const room of this.world.rooms.values()) {
+      const dx = px - room.door.x
+      const dz = pz - room.door.z
+      const dist = Math.hypot(dx, dz)
+      if (dist > bestD) continue
+      // 只有站在门前面（朝外那一侧）才算
+      if (dx * room.door.fx + dz * room.door.fz < -0.25) continue
+      bestD = dist
+      best = room
+    }
+
+    const id = best ? best.def.id : null
+    const need = id ? (this.doorNeed?.(id) ?? 0) : 0
+    // need 也要比：站在门口时刚好通关，提示得从「锁着的」当场变成「能进」
+    if (id !== this.nearDoor || need !== this.nearNeed) {
+      this.nearDoor = id
+      this.nearNeed = need
+      this.cb.onNearDoor?.(id, best ? best.def.name : null, need)
+    }
+  }
+
+  /** 传给外部用的当前可交互地块 */
+  getNearPlot(): string | null {
+    return this.nearPlot
+  }
+
+  /**
+   * 找出脚边最近的「可交互点」：还没建的空花池，或者一处已经种好的装饰。
+   *
+   * 两类必须一起算。它们经常挨着（路边圆坛和空花池只隔一两米 ——
+   * road-0 到 d1 才 1.9m），各算各的话「先判空花池」会把花坛的 E 抢走：
+   * 玩家站在花坛前想换款，结果立了一盏灯、扣了 50 颗宝石。
+   * 所以统一比实际距离，谁近算谁；正好一样近时让空花池赢。
+   *
+   * 花坛和路灯也在同一张表里（`decorNodes`），所以这里不用再分两套 ——
+   * 两套并行检测正是当初那个抢按键 bug 的来源。
+   *
+   * 半径：花池 1.95m、已建好的 2.1m —— 花坛有碰撞盒，人会被挡在 0.7m 外，
+   * 判得太近反而站定了提示不出来。
+   */
+  private detectPicks(): void {
+    const idle = this.mode !== 'fps' || this.inside !== null || this.roomPending !== null
+    if (idle) {
+      if (this.nearDecor !== null) {
+        this.nearDecor = null
+        this.cb.onNearDecor?.(null)
+      }
+      if (this.nearItem !== null) {
+        this.nearItem = null
+        this.nearItemKind = null
+        this.nearItemStyle = null
+        this.cb.onNearItem?.(null, null, null)
+      }
+      return
+    }
+
+    const px = this.player.position.x
+    const pz = this.player.position.z
+
+    let spotId: string | null = null
+    let spotD = Infinity
+    for (const [id, v] of this.world.decorSpots) {
+      if (v.kind) continue
+      const d = Math.hypot(px - v.def.x, pz - v.def.z)
+      if (d < 1.95 && d < spotD) {
+        spotD = d
+        spotId = id
+      }
+    }
+
+    let itemId: string | null = null
+    let itemD = Infinity
+    for (const [id, node] of this.world.decorNodes) {
+      const d = Math.hypot(px - node.x, pz - node.z)
+      if (d < 2.1 && d < itemD) {
+        itemD = d
+        itemId = id
+      }
+    }
+
+    const itemWins = itemId !== null && (spotId === null || itemD < spotD)
+    const nextSpot = itemWins ? null : spotId
+    const nextItem = itemWins ? itemId : null
+    const itemNode = nextItem ? this.world.decorNodes.get(nextItem) : null
+    const nextKind = itemNode?.kind ?? null
+    const nextStyle = itemNode?.style ?? null
+
+    if (nextSpot !== this.nearDecor) {
+      this.nearDecor = nextSpot
+      this.cb.onNearDecor?.(nextSpot)
+    }
+    // 款式也要比：换完款站在原地，提示得从「现在：花卉」立刻变成「现在：花坛」
+    if (
+      nextItem !== this.nearItem ||
+      nextKind !== this.nearItemKind ||
+      nextStyle !== this.nearItemStyle
+    ) {
+      this.nearItem = nextItem
+      this.nearItemKind = nextKind
+      this.nearItemStyle = nextStyle
+      this.cb.onNearItem?.(nextItem, nextKind, nextStyle)
+    }
+  }
+
+  /* ------------------------------------------------------ 清理 */
+
+  dispose(): void {
+    this.disposed = true
+    this.roomPending = null
+    this.world.dispose()
+    cancelAnimationFrame(this.raf)
+    window.removeEventListener('resize', this.resize)
+    window.removeEventListener('keydown', this.onKeyDown)
+    window.removeEventListener('keyup', this.onKeyUp)
+    document.removeEventListener('pointerlockchange', this.onLockChange)
+    document.removeEventListener('pointerlockerror', this.onLockError)
+    document.removeEventListener('mousemove', this.onMouseMove)
+    window.removeEventListener('pointerup', this.onPointerUp)
+    window.removeEventListener('blur', this.onPointerLeave)
+    this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown)
+    this.renderer.domElement.removeEventListener('pointerleave', this.onPointerLeave)
+    this.renderer.dispose()
+    this.renderer.domElement.remove()
+  }
+}
