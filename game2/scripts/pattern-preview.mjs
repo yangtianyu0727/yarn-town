@@ -4,6 +4,15 @@
  * 用法：node scripts/pattern-preview.mjs [out.png]
  * 图案是手写的字符画，最容易出的错是某行少打一个字 —— 那会让整列错位，
  * 所以这里先用 node 校验，再截图用眼睛看「像不像那个东西」。
+ *
+ * 验什么：(1) 每行长度必须等于 PATTERN_SIZE（14）；(2) 每个非 '.' 字符都要在
+ *   CHAR_TO_COLOR 里；(3) 顺带按「3 块=1 整球」统计每幅要几颗球。
+ * 怎么跑：node scripts/pattern-preview.mjs [输出 png] [只画 id1,id2]；
+ *   脚本用 vite 的 createServer（middleware 模式）直接 ssrLoadModule 读 ts，
+ *   不需要预先起 dev server。
+ * 断言什么：bad 计数为 0 时打印「行宽全部正确」；有错逐条打印 ✗ 但不中断，最后汇总。
+ * 依赖：src/game/level/patterns.ts、src/game/design.ts；浏览器取 ./chrome-path.mjs。
+ * 产物：默认 D:/缠毛线/game2/.tmp/patterns.png（整页截图，2 倍像素密度）。
  */
 import { createServer } from 'vite'
 import { writeFile, mkdir } from 'node:fs/promises'
@@ -61,6 +70,8 @@ for (const pat of PATTERNS) {
   })
 
   const [full, rest] = [Math.floor(blocks / 3), blocks % 3]
+  // 卡片同时写两套：HTML 里用绝对定位 + CSS 变量 --r/--c 摆格子，
+  // 终端里再打一行「色数 / 块数 / 球数」；两处数据同源，避免图与数字对不上。
   cards.push(`<div class="card">
   <div class="art">${cells.join('')}</div>
   <div class="meta"><b>${pat.name}</b> <span>${pat.id}</span>

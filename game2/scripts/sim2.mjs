@@ -1,3 +1,25 @@
+/**
+ * 蒙特卡洛模拟：每种图案 × 两种打法各跑 100 局，统计胜率、步数、峰值、星级。
+ *
+ * 跑法：`node scripts/sim2.mjs`（不需要 dev server —— 用 vite 的
+ *       `ssrLoadModule` 直接读 TS 源码，跑的就是游戏里那份 buildLevel / starsFor，
+ *       所以改完关卡逻辑这里立刻跟着变）。
+ *
+ * 两种打法：
+ *   smart  —— 有能吸的球时，挑「列底露得最多」的颜色（一次容易缠满 3 块）；
+ *             都吸不到时，挑槽里已有同色最多的那颗，尽量不占新格子。
+ *   random —— 在能吸的球里随机挑，用来量「乱点也能赢吗」。
+ *
+ * 判据：图案拆空 = 胜；槽满 7 颗 / 球点完了还吸不动 = 负。
+ *
+ * ⚠️ 这里的峰值比浏览器实测**低约 1 颗**：模拟中球是一步落进槽的，
+ *    没有「上一颗还在飞、下一颗又落进来」的瞬时高点。三星判定以浏览器为准
+ *    （check-finish-all 读结算弹窗里那句「最多时只有 N 颗」）。
+ *
+ * 输出：每个图案两行（smart / random），末尾是峰值直方图、星级分布与失败原因。
+ * 断言什么：无断言，纯统计；关注 smart 胜率应为 100%、失败原因只有 random 才出现。
+ * 产物：只有终端输出，不截图、不写文件。
+ */
 import { createServer } from 'vite'
 
 // 用 vite 的 SSR 加载器读 TS 源码，脚本跑的就是游戏里跑的那份逻辑
@@ -6,6 +28,12 @@ const { buildLevel } = await server.ssrLoadModule('/src/game/level/generate.ts')
 const { PATTERNS } = await server.ssrLoadModule('/src/game/level/patterns.ts')
 const { TRAY_SIZE, starsFor } = await server.ssrLoadModule('/src/game/design.ts')
 
+/**
+ * 固定种子的线性同余随机数。
+ *
+ * 每局用 `s * 7919 + 13` 派生种子，同一个图案每次跑出来的 100 局完全一样 ——
+ * 改了机制之后，胜率变化只可能来自代码，不会来自运气。
+ */
 function rngFactory(seed) {
   let s = seed >>> 0
   return () => {
@@ -57,6 +85,9 @@ function play(pattern, seed, strategy) {
   }
 
   while (steps < 600) {
+    // 每步先查「是不是已经拆空」，再查「球点完了没有」；
+    // 两步之间的 drainTray 模拟「已在槽里的球被新露出的同色块吸走」，必须紧跟着做，
+    // 否则会误判 tray-full。
     if (columns.every((c) => c.length === 0)) {
       return {
         win: true,

@@ -32,6 +32,8 @@ for (const [sub, tail] of [
   for (const v of versions) candidates.push(join(base, v, tail))
 }
 
+// 最后兜底系统安装的 Chrome 与 Edge；Edge 在这台机器 headless 起不来，
+// 所以只有前三档全落空时才会轮到它，真轮到基本等于本次验收跑不了。
 candidates.push(
   'C:/Program Files/Google/Chrome/Application/chrome.exe',
   'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',

@@ -1,3 +1,14 @@
+/**
+ * 小镇走一遍的截图脚本（看看「第一眼」长什么样）。
+ *
+ * 跑法：`npm run dev` 后 `node scripts/shot.mjs`。
+ * 流程：开场 → E 升上帝视角 → 连点五个候选坐标找一块能建的地 →
+ *       点「买」建一个 → Esc 回地面 → Tab 进关卡，每步一张图。
+ * 坐标是 1280×800 下硬编码的（663/676/405/932 这几处），**换了窗口尺寸会点空**；
+ * 要稳定复现某个机位，用 `window.__town.debugPose(x, z, yaw, pitch)` 更可靠。
+ * 产物：D:/缠毛线/_frames/shot_1_town / 3_god / 4_selected / 5_built / 6_back / 7_level.png
+ * 注意：它只截图不做断言，问题要靠眼睛看；控制台报错汇总在 --- issues ---。
+ */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
 
@@ -47,6 +58,8 @@ await wait(1700)
 await shot('3_god')
 
 // 直接点入口区中间那块地（按页面实际分辨率换算，不是截图分辨率）
+// 五个候选点从下往上、从左到右试，点到能建的地就停：
+// 上帝视角下不同地皮的可建状态不同，硬编码单个坐标容易点空。
 let picked = false
 const candidates = [
   [676, 528],

@@ -2,6 +2,14 @@
  * 逛一圈截图：门口、路中、北头、上帝视角。
  *   node scripts/look.mjs
  * 输出到 D:/缠毛线/_frames/look_*.png
+ *
+ * 验什么：9 个机位覆盖「进门→穿门→村道→北头」整条动线，外加一张上帝视角，
+ *   检查沿途有没有穿模、地皮接缝、遮挡。
+ * 怎么跑：node scripts/look.mjs，脚本自己 spawn `npm run dev` 并等 5199（必须是
+ *   localhost，dev 只监听 [::1]），跑完 finally 里 kill。
+ * 断言什么：无断言，纯截图；控制台 error 与 pageerror 汇总在 --- issues ---。
+ * 依赖：本机 npm/vite、./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/look_gate|enter|through|inside|back|lane1|lane2|lane3|north|god.png。
  */
 import { spawn } from 'node:child_process'
 import { mkdirSync } from 'node:fs'
@@ -59,6 +67,8 @@ try {
   await wait(6000)
 
   const shots = [
+    // 前五张沿中轴 z 递减走过拱门（24.5→14.2），后四张在村道左右摆动，
+    // 最后一张到北头；yaw 小角度偏转是为了避开正对时的对称呆板。
     ['gate', 0, 24.5, 0, 0.02],
     ['enter', 0, 21.2, 0.02, -0.02],
     ['through', 0, 19.2, 0.02, -0.02],

@@ -6,6 +6,14 @@
  * 走真链路，不注水：反复点「列底一颗同色都没有」的球 —— 这种球必然吸不动、
  * 直接落进候补槽等，一路把槽填到剩 2 格，看 .tray 有没有挂上 danger。
  * 只看视觉；判负门槛仍是 7 格塞满，星级也没变。
+ *
+ * 验什么：点时点满过程中 .tray.danger、.trayHint.warn 出现，
+ *   空格子的 animationName 含 slotWarn，且没有弹结算（.modalMask）——即告警不改变判负。
+ * 怎么跑：node scripts/check-tray-warn.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：ok = danger && warn && anim 含 slotWarn && 未结算 && 无 console 错误；
+ *   打印 ✓/✗，失败时附错误清单。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：.tmp/tray-warn-before.png、.tmp/tray-warn-after.png（只截 .trayWrap）。
  */
 import puppeteer from 'puppeteer-core'
 import { mkdir } from 'node:fs/promises'
@@ -66,6 +74,8 @@ await (await page.$('.trayWrap')).screenshot({ path: `${OUT}/tray-warn-before.pn
 console.log('开局：', await page.evaluate(() => document.querySelector('.trayHint')?.textContent?.trim()))
 
 // 只点列底没有同色的球，它一定吸不满、直接进槽
+// 每轮都重新算一次列底颜色再挑球，而不是按固定顺序点：三连消除会改变列底，
+// 固定点法很快会点到能吸走的球，槽就填不满。
 let clicks = 0
 for (let i = 0; i < 16; i++) {
   const stop = await page.evaluate(

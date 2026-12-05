@@ -1,6 +1,13 @@
 /**
  * 四个家具位逐个取景：相机正对每件家具拍一张，确保都落地、朝向对、没穿墙。
  *   node scripts/shot-slots.mjs
+ *
+ * 验什么：h1 的 main/wall/floor/corner 四格各摆一件后，从房间中心朝每件退 2m 拍，
+ *   看家具是否贴地、背对墙面、没有一半陷进墙里。
+ * 怎么跑：node scripts/shot-slots.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：无断言，打印四个机位 JSON 供排查，图人工看。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/slot_main|wall|floor|corner.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -66,6 +73,9 @@ await press(' ')
 await wait(1800)
 
 // 每个家具位：从房间中心一侧退 2m 正对它，算好世界坐标与朝向
+// 机位算法：取家具挂点在房间局部坐标里的平面位置，朝原点方向退 2m 作相机位，
+// 再夹到房间可用范围内（x ±1.85、z -0.3…2.1），避免相机穿到墙外；
+// 朝向按 forward=(-sin yaw,-cos yaw) 反解，最后加上房间组的 rotation.y。
 const cams = await page.evaluate(() => {
   const room = window.__town.world.rooms.get('h1')
   const g = room.group

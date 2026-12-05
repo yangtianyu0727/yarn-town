@@ -1,3 +1,15 @@
+/**
+ * 单文件产物的核心玩法冒烟（缠毛线一局开局）
+ *
+ * 验什么：file 协议直开 game2/毛线小镇.html，点「缠毛线」按钮进关后，
+ *   canvas 在、.pile 球堆数、.artCell 图案剩余格、.pct 进度、.footnote 文案是否正常；
+ *   再连点前 8 堆各一次，看 .slot.filled 是否进位、图案有没有被三连拆掉。
+ * 怎么跑：node scripts/verify-file.mjs，不需要 vite dev。
+ * 断言什么：无硬断言，靠「开局/点 8 次后」两组 JSON 对比；
+ *   只等 220ms 是粗略观察，正式验收要用 waitStable 的那批 check-*.mjs。
+ * 依赖：game2/毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/single_file.png；错误汇总在 --- issues ---。
+ */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
 
@@ -46,6 +58,8 @@ const start = await page.evaluate(() => ({
 console.log('开局:', JSON.stringify(start))
 
 // 连点前 8 堆各一次，确认球进槽、三连会把图案拆掉
+// 连点前 8 堆各一次，每次只等 220ms（球滑进槽的时长）；这里只是冒烟，
+// 不等稳定就快照，避免被「三颗同色自动消除」的中间态误读，正式脚本才用 waitStable。
 for (let i = 0; i < 8; i++) {
   await page.evaluate((n) => {
     const pile = document.querySelectorAll('.pile')[n]

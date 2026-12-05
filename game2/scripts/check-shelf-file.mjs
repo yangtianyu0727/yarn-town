@@ -4,6 +4,13 @@
  * dev 版验的是逻辑，这里验的是**打好的那个 html**：
  * 两个书架 GLB 是不是真的 base64 内联进去了、双击打开能不能摆、款式能不能记住。
  * 用 `?debug` 打开才有 `window.__town`。
+ *
+ * 怎么跑：node scripts/check-shelf-file.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：无自动断言；重点看 toast（200 宝石扣成 150？）、墙上 glb=true 且 meshes>0、
+ *   刷新后 style 仍是刚买的那款。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ *     boot 等 shelfLib 与 rooms 各 120s，5MB 单文件解析慢属正常。
+ * 产物：D:/缠毛线/_frames/shelf_file.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -35,6 +42,8 @@ const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('yarn-tow
 const toast = () => page.evaluate(() => document.querySelector('.toast')?.textContent?.trim() ?? null)
 
 const wallShelf = () =>
+  // 直接查房间 wall 槽：furni 记录逻辑款式、shelfStyleNow() 是运行时实际款，
+  // kids 里有没有 shelf-* 前缀的模型决定 base64 到底内联成功没有。
   page.evaluate(() => {
     const room = window.__town?.inside
     if (!room) return { err: '不在屋里' }

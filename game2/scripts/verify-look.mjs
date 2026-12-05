@@ -1,3 +1,15 @@
+/**
+ * 视角操作（拖拽旋转 + 抬头低头）冒烟
+ *
+ * 验什么：按住左键拖动 12 次 mousemove 后画面像素确实变了；.clickHint 提示文案在；
+ *   并留下 before/after 两张图可对照。
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/verify-look.mjs
+ * 断言什么：不 throw，打印「画面是否改变: true/false」，false 即拖拽没接上；
+ *   pageerror / console.error 汇总在 --- issues ---。
+ * 依赖：历史遗留脚本，硬编码 Edge 路径；本机 Edge headless 起不来，
+ *   新脚本统一用 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/look_before.png、look_after.png。
+ */
 import puppeteer from 'puppeteer-core'
 
 const EXE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'

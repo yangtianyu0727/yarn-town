@@ -1,6 +1,13 @@
 /**
  * 屋里四个位置各摆一件，从两个角度拍，确认地毯 / 书架 / 屋角都在位。
  *   node scripts/shot-room.mjs
+ *
+ * 验什么：预置存档把 h1 的 main/wall/floor/corner 四格摆满后，进屋看
+ *   全景（room_a）与地面/屋角（room_b）两角度里家具是否落地、朝向对不对。
+ * 怎么跑：node scripts/shot-room.mjs，file 协议直开根目录 毛线小镇.html?debug。
+ * 断言什么：无断言，纯截图；进屋靠 setDoorNeed(0) 解锁后按空格，失败时 room_a 会是门外景。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/room_a.png、room_b.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -75,6 +82,8 @@ await wait(900)
 await page.screenshot({ path: 'D:/缠毛线/_frames/room_a.png' })
 
 // 屋里转身看地面 / 屋角
+// 屋里第二张用 inside 落点的 yaw-1.85（约转身 106°）、俯角 -0.26 看地面，
+// 这样地毯纹理和屋角书架都在一帧里，不用再单独摆机位。
 const ins = await page.evaluate(() => {
   const r = window.__town.world.rooms.get('h1')
   return { x: r.inside.x, z: r.inside.z, yaw: r.inside.yaw }

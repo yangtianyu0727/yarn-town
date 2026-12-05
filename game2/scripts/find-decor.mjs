@@ -9,6 +9,13 @@
  *
  * 最后一步是贪心排点：从南往北扫，够空就放一个，然后跳过 2.7m
  * （花坛直径 1.24 + 一个能走过去的口子），这样花坛和路灯不会挤成一窝。
+ *
+ * 验什么：在房子/地块/门口小路/长条花坛/长椅/信箱/拱门等占位物之间，
+ *   沿弯道两侧算出可摆放花坛与路灯的坐标点，并保证两点间距足够。
+ * 怎么跑：node scripts/find-decor.mjs，纯计算，不依赖浏览器与 dev server。
+ * 断言什么：无断言；每个点打印「序号 东/西 x z」，末尾报总点数。
+ * 依赖：three（用 CatmullRomCurve3 采样村道中心线）。
+ * 产物：只有终端清单，坐标抄进 world.ts / 关卡数据。
  */
 import * as THREE from 'three'
 
@@ -135,6 +142,8 @@ function usable(x, z) {
 const picked = []
 
 for (const side of [-1, 1]) {
+  // 从 z=17 往北扫到 -17，步长 0.1；last-z < 1.95 就跳过（间距约束），
+  // 否则取该 z 处路心再往外让 1.5+0.7，usable 返回非空就换下一个 z。
   const zs = []
   for (let z = 17.0; z >= -17.0; z -= 0.1) zs.push(Math.round(z * 10) / 10)
   let last = 99

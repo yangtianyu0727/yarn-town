@@ -1,3 +1,16 @@
+/**
+ * 早期自动通关脚本（按图例实时状态点球，全流程截图）。
+ *
+ * 跑法：先 `npm run dev`（vite 只监听 [::1]，地址写死 http://localhost:5199），
+ *       再 `node scripts/auto2.mjs`。
+ * 验什么：循环「读一次状态 → 点一个堆顶颜色在 live 图例里的球」，直到图案拆空
+ *       或结算框出现；每步打印块数、槽数、缠绕量，结束时看「剩格 / 剩球 / 槽」。
+ * 判据：只认「图例亮着的颜色」，不看列底露了几块，所以会统计「空点」次数
+ *       （点了却吸不到、球只能落进槽）。这是**旧版策略**，只用来复现肉眼可见的
+ *       「点球原地消失」「收尾还剩球」这类问题；正式验收请用 check-all-levels /
+ *       check-finish-all，它们带 waitStable 和真实峰值。
+ * 产物：D:/缠毛线/_frames/shot_v1_start / v2_mid / v4_clear / v3_end.png
+ */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
 
@@ -100,6 +113,8 @@ let drops = 0
 let prevRows = state.topRows
 
 while (!state.modal && state.blocks > 0 && steps < 200) {
+  // 策略核心：只点「堆顶颜色在 live 图例里」的球，能吸走就赚；
+  // 找不到就退而求其次随便点（进候补槽，记一次空点）。上限 200 步防死循环。
   const live = new Set(state.live)
   let target = state.piles.find((p) => p.color && live.has(p.color))
   if (!target) {

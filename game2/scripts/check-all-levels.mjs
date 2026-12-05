@@ -9,6 +9,13 @@
  *   2. 图例色数 == 图案实际用到的颜色数（颜色表漏了就会缺图例）
  *   3. 球堆覆盖了图案里的每一种颜色（colorTotals 开桶漏色会直接没球可点）
  *   4. 候补槽剩 2 格时挂上 danger（真点「列底无同色」的球，不注水），且不误判负
+ *
+ * 怎么跑：node scripts/check-all-levels.mjs [起始关] [结束关]，默认 1→10；
+ *   file 协议直开根目录 毛线小镇.html?debug，不需要 vite dev。
+ * 断言什么：四项任一不满足就记 problem：缠绕量≠格数、图例≠用色数、缺球/多球、
+ *   点 18 颗仍没到剩 2 格、danger 挂了但文字/动画没跟上、填到剩 2 格时误判负、控制台报错。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：game2/.tmp/scan-lv<关>.png（仅该关有问题时截），其余看终端逐关一行。
  */
 import puppeteer from 'puppeteer-core'
 import { mkdir } from 'node:fs/promises'

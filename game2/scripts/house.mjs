@@ -6,6 +6,11 @@
  *   node scripts/house.mjs --file    打包好的单文件版（file:// 打开，带 ?debug）
  *
  * 页面里 `?debug` 就会挂上 `window.__town`，没有它单文件版拿不到场景句柄。
+ *
+ * 断言什么：找不到 keeper-house 或三角面 > 200000 记一条问题，
+ *   有问题时 process.exitCode = 1；另附门口机位截图人工看朝向/体积。
+ * 依赖：vite dev 5199 或 game2/毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/house_check.png。
  */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
@@ -39,6 +44,8 @@ await page.goto(url, { waitUntil: 'domcontentloaded' })
 await new Promise((r) => setTimeout(r, 6000))
 
 const info = await page.evaluate(() => {
+  // 按名字找 keeper-house 组，再递归累计 Mesh 与索引面数；
+  // 面数用 index.count/3，没有索引的网格会漏计，所以 200k 阈值只是粗保护。
   let group = null
   window.__town?.world.root.traverse((o) => {
     if (o.name === 'keeper-house') group = o

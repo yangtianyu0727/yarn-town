@@ -7,6 +7,13 @@
  *   · 图案格数必须归 0、球堆必须清空、候补槽必须是空的（不能剩「没用上的球」）
  *   · 星星数与 modal 报的峰值是否对得上（peak ≤ max(2,colors-2) 才该三星）
  *   · 顺带记录真实打法的候补槽峰值 —— 判断「剩 2 格才告警」够不够早
+ *
+ * 怎么跑：node scripts/check-finish-all.mjs [起始关] [结束关]，默认 1→10；
+ *   file 协议直开根目录 毛线小镇.html?debug，不需要 vite dev。
+ * 断言什么：每个问题单独判：未打通、（图案/球堆/候补槽）有残留、
+ *   峰值 ≤ max(2, colors-2) 却没给三星、峰值超门槛却给三星、控制台报错。
+ * 依赖：根目录那份毛线小镇.html；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：game2/.tmp/finish-lv<关>.png（只在该关有问题时截），其余看终端表格。
  */
 import puppeteer from 'puppeteer-core'
 import { mkdir } from 'node:fs/promises'
@@ -56,6 +63,8 @@ for (let lv = FROM; lv <= TO; lv++) {
   }))
 
   // 和 sim2 的 smart 一致：只在「点了确实能吸」的球里挑，且挑列底露得最多的颜色
+  // 每步只等 320ms 就再读一次（球滑槽 220ms + 一点余量）；这里靠 320ms 固定等，
+  // 峰值容易漏采，所以最终以结算弹窗里的「最多时只有 N 颗」为准。
   let steps = 0
   let peak = 0
   for (let i = 0; i < 900; i++) {

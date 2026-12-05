@@ -1,4 +1,13 @@
 /** 站路中心正对房子看门口花坛（yaw: forward = (-sin, -cos)） */
+/**
+ * 验什么：两件事——(1) 「相邻不重样」规则：任意两处花坛间距 < 4.2m 且同款就算违规；
+ *   (2) 5 个机位的近景截图，看花坛贴地、与路灯/门廊的相对位置。
+ * 怎么跑：先起 vite dev（http://localhost:5199），再 node scripts/shot-beds2.mjs
+ * 断言什么：不抛错；打印「同款相邻: {...}」的 badCount，0 才算规则通过；
+ *   机位图人工看，issues 非 none 需查控制台错误。
+ * 依赖：vite dev 5199 的 /?debug；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：D:/缠毛线/_frames/bed2_h1|h2|lamp|enter|north.png。
+ */
 import puppeteer from 'puppeteer-core'
 import { BROWSER } from './chrome-path.mjs'
 const CHROME = BROWSER
@@ -35,6 +44,8 @@ console.log('同款相邻:', JSON.stringify(dupe))
 
 const H = Math.PI / 2
 const shots = [
+  // H = π/2 朝 -x，-H 朝 +x，π 朝 +z；机位都贴着路面中心线，
+  // 平视略低头（pitch -0.13）才看得到花坛底边有没有悬空。
   ['h1', -0.6, 13.1, H, -0.13],
   ['h2', 0.4, 9.3, -H, -0.13],
   ['lamp', 1.47, 12.2, Math.PI, -0.06],

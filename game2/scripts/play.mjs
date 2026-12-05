@@ -1,3 +1,15 @@
+/**
+ * 最早期的全流程试玩脚本（**已过时，不要拿它验收**）。
+ *
+ * 跑法：`npm run dev` 后 `node scripts/play.mjs`。
+ *
+ * 它跑的是 v1 时代的关卡 DOM：格子类名还叫 `.cell` / `.gone`，
+ * 进关卡还是按 Tab 键；现在的关卡是 `.artCell` + 「缠毛线」按钮，
+ * 所以这个脚本现在找不到格子、会直接空跑到底 —— 只留作历史参考。
+ * 另外浏览器路径还硬编码着 Edge（这台机器 headless 起不来），
+ * 真要再跑，先把 `EXE` 换成 `./chrome-path.mjs` 的 `BROWSER`。
+ * 现役的自动通关见 auto2.mjs（旧策略）与 check-finish-all.mjs（正式）。
+ */
 import puppeteer from 'puppeteer-core'
 
 const EXE = 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe'

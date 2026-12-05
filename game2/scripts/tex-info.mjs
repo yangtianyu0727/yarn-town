@@ -1,6 +1,13 @@
 /**
  * 扒开 GLB 看贴图：尺寸、格式、字节数。
  *   node scripts/tex-info.mjs
+ *
+ * 验什么：house-a…f 六个 GLB 里每张贴图的像素尺寸/字节数/名字，以及
+ *   samplers 与 materials 的 PBR 参数，用来判断是不是被过度压缩。
+ * 怎么跑：直接 node，不依赖浏览器与 dev server。
+ * 断言什么：无断言，纯体检报告；顺手把贴图原样导出到 _frames/tex 供肉眼比清晰度。
+ * 依赖：game2/src/assets/houses/house-{a..f}.glb。
+ * 产物：D:/缠毛线/_frames/tex/house-<字母>-<序号>.png|jpg。
  */
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 
@@ -31,6 +38,8 @@ function dims(buf, mime) {
 }
 
 for (const f of FILES) {
+  // 六个模型结构一致：先解析 JSON 块拿 images/bufferViews，再从 BIN 块按偏移切出
+  // 每张贴图的原始字节，直接写文件；GLB 里贴图往往是原图，没有二次压缩。
   const path = `D:/缠毛线/game2/src/assets/houses/house-${f}.glb`
   const buf = readFileSync(path)
   const jsonLen = buf.readUInt32LE(12)

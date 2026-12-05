@@ -9,6 +9,15 @@
  *   2. 点一颗球之后，飞行的方块数量 == 实际吸走的块数；
  *   3. 飞行中的方块带着 --dx/--dy（位移到球心），不是原地消失；
  *   4. 光圈出现在球的位置，且晚于点击（等方块飞到了才冒）。
+ *
+ * 怎么跑：先起 vite dev 到 5201（注意是 5201，不是常用的 5199），
+ *   node scripts/check-color.mjs [关卡号] [FREEZE毫秒]
+ *   例：node scripts/check-color.mjs 6     第 6 关（狐狸，5 色）
+ *       node scripts/check-color.mjs 10 320  第 10 关并把飞行动画钉在 320ms
+ * 断言什么：不自动判失败，打印「飞行方块数 / --dx --dy / --delay / 光圈数」逐帧数据，
+ *   由人核对「飞行数 == 吸走块数」、dx/dy 非空、spark 晚于点击。
+ * 依赖：vite dev 5201 的 /?debug；浏览器取 ./chrome-path.mjs 的 BROWSER。
+ * 产物：game2/.tmp/lv-<关>.png、fly-<关>-<帧>.png、lv-<关>-after.png。
  */
 import puppeteer from 'puppeteer-core'
 import { mkdir } from 'node:fs/promises'
@@ -93,6 +102,7 @@ await page.mouse.click(box.x, box.y)
 
 // 连拍几帧：刚起飞 / 飞到一半 / 快到球
 // 点了球之后，球要先滑进候补槽（220ms），方块才开始飞 —— 采样点必须往后挪
+// 第二个采样点只有 220ms 是故意的：正好落在方块刚起飞那一刻，能抓到 --delay 还没走完的状态。
 const marks = Number.isFinite(FREEZE) ? [260] : [260, 220, 200]
 const frames = []
 for (const [i, wait] of marks.entries()) {
