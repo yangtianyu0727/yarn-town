@@ -15,6 +15,7 @@
 import * as THREE from 'three'
 import { HOUSES, LANE_WIDTH, PLOTS, TOWN } from '../design'
 import { grassBladeTexture } from './textures'
+import { yarnify, YARN_GROUND, YARN_PROP } from './yarn'
 
 /** 线性同余随机，固定种子 */
 // 种子写死在各个 build 函数里：同一个种子永久对应同一片草地，
@@ -113,6 +114,9 @@ export function buildGroundPatches(root: THREE.Object3D): void {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   })
+  // 这一层故意不织：它是 18% 透明的贴地染色片，铺在草地之上。
+  // 织了等于把草地那层针脚再叠一遍 —— 两层频率相同只是变深，频率稍有差就是脏；
+  // 两种结果都不如「它只负责改颜色」。地面本体在 world.buildGround 里已经织过了
   const mesh = new THREE.InstancedMesh(geo, material, count)
   mesh.receiveShadow = true
 
@@ -211,6 +215,9 @@ export function buildGrassTufts(root: THREE.Object3D): void {
     roughness: 1,
     metalness: 0,
   })
+  // 草叶也要有织物感：整片草是 InstancedMesh，材质只有一份，织一次就够。
+  // 针脚与世界坐标对齐，所以和草地那层是同一张布，不会看出两套图案
+  yarnify(material, YARN_PROP)
 
   const clusters = 46
   const perCluster = 5
@@ -282,6 +289,8 @@ export function buildWildFlowers(root: THREE.Object3D): void {
     emissive: 0x442233,
     emissiveIntensity: 0.07,
   })
+  // 野花的自发光只有 0.07，压不暗针脚，照样织
+  yarnify(material, YARN_PROP)
 
   const count = 240
   const mesh = new THREE.InstancedMesh(head, material, count)
@@ -329,6 +338,9 @@ export function buildRocks(root: THREE.Object3D): void {
     metalness: 0,
     flatShading: true,
   })
+  // 石头 / 灌木 / 远处林线：三处共用同一段材质参数，用 prop 那一档针脚
+  // （34 针/米）。林线离得远，会被防摩尔纹淡掉，不会变成一片噪点
+  yarnify(material, YARN_PROP)
 
   const count = 42
   const mesh = new THREE.InstancedMesh(geo, material, count)
@@ -381,6 +393,9 @@ export function buildBushes(root: THREE.Object3D): void {
     metalness: 0,
     flatShading: true,
   })
+  // 石头 / 灌木 / 远处林线：三处共用同一段材质参数，用 prop 那一档针脚
+  // （34 针/米）。林线离得远，会被防摩尔纹淡掉，不会变成一片噪点
+  yarnify(material, YARN_PROP)
 
   const count = 54
   const mesh = new THREE.InstancedMesh(geo, material, count)
@@ -429,6 +444,9 @@ export function buildTreeLine(root: THREE.Object3D): void {
     metalness: 0,
     flatShading: true,
   })
+  // 石头 / 灌木 / 远处林线：三处共用同一段材质参数，用 prop 那一档针脚
+  // （34 针/米）。林线离得远，会被防摩尔纹淡掉，不会变成一片噪点
+  yarnify(material, YARN_PROP)
   const count = 560
   const mesh = new THREE.InstancedMesh(geo, material, count)
 
@@ -481,6 +499,10 @@ export function buildFields(root: THREE.Object3D): void {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   })
+  // 田地和草地叠在同一片地面上，**必须用同一个尺度**（YARN_GROUND）：
+  // 世界坐标 + 同尺度 = 图案完全重合，只是把那一层加深一点；
+  // 换成 34 针/米就是两套频率不同的针脚打架，远看一片脏
+  yarnify(material, YARN_GROUND)
   const mesh = new THREE.InstancedMesh(geo, material, count)
   mesh.receiveShadow = true
 

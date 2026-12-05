@@ -10,7 +10,7 @@
  */
 import * as THREE from 'three'
 import type { FurniId } from '../design'
-import { yarnify, YARN_PROP } from './yarn'
+import { yarnify, yarnifyAuto, YARN_PROP } from './yarn'
 
 export interface FurniPalette {
   /** 主体木色 */
@@ -113,6 +113,11 @@ function finish(g: THREE.Group): THREE.Group {
       o.receiveShadow = true
     }
   })
+  // 家具除了走 mat() 那条正路，还有几件是自己单独造材质的：地毯毯面（贴图）、
+  // 包边、流苏、落地灯的灯罩、盆栽的叶子。它们绕过了 mat()，所以这里补一遍。
+  // 地毯本来就有斜织贴图，再叠一层针脚出来的是「毛线毯上还有花纹」，不是重复；
+  // 落地灯的灯罩自发光 0.95 也会织（布料罩子该有织纹），灯泡 2.4 自动跳过。
+  yarnifyAuto(g, YARN_PROP)
   return g
 }
 
