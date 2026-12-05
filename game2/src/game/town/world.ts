@@ -46,7 +46,7 @@ import {
   type TableStyle,
 } from '../design'
 import { createBuilding, spinningWheel } from './buildings'
-import { yarnify, YARN_FENCE, YARN_GROUND } from './yarn'
+import { yarnify, yarnifyAuto, YARN_FENCE, YARN_GROUND, YARN_PROP } from './yarn'
 import { instantiateFlower, loadFlowers, type FlowerModel } from './flowers'
 import { loadGate, type LoadedGate } from './gate'
 import { loadHouses, type LoadedHouse } from './houses'
@@ -495,6 +495,20 @@ export class TownWorld {
     // 地块数量跟着 design.PLOTS 走，不写死 5 —— 以后改布局不用回来改这里。
     PLOTS.forEach((p) => this.buildPlot(p))
     this.beacon = this.buildBeacon()
+
+    // 同步层到这儿全齐了（天地、路、栅栏、门、植被、地皮桩），一次扫完最保险。
+    //
+    // 为什么整棵 root 扫、而不是逐个 build 函数里补 yarnify：这些东西散在十几个
+    // 函数里各造各的材质（长椅、招牌、盆栽、灌木、石阶、木牌坊、地皮桩……），
+    // 逐个补必漏 —— 上一版就漏了整片灌木和花坛的土。扫一遍的成本是一次遍历，
+    // 已经织过的材质带 MARK 会直接跳过。天空是 ShaderMaterial 且挂在 scene 上、
+    // 玻璃和灯泡由 yarnifyAuto 自己的判据过滤，都不用在这里点名。
+    yarnifyAuto(this.root, YARN_PROP)
+
+    // 异步层（房子就位后才有）的花坛土、石缘、门口盆栽、后院灌木，是在上面
+    // 这行跑完之后才挂上来的，所以等最后一批（路灯）落位再补扫一次。
+    // 有 MARK 的不会重复织，重复调用只是又遍历一遍。
+    this.lampsReady.then(() => yarnifyAuto(this.root, YARN_PROP))
   }
 
   /** 把玩家放到村道上：t=0 是南门，t=1 是北头 */
@@ -610,6 +624,9 @@ export class TownWorld {
     // 远景底板压到 -0.08：比院内草地低 8cm，站在墙边望出去时地平线略往下沉，
     // 远景才不会跟院子在同一张纸上。它不用纹理，靠雾和远山遮住大片纯色。
     const farMat = new THREE.MeshStandardMaterial({ color: 0x86a957, roughness: 1 })
+    // 远景底板也要织，否则院墙外那一大片是唯一一块光板草地，站在墙边一眼看出边界。
+    // 它铺到 2400m 见方，针脚早被防摩尔纹淡掉了，所以用地面那一档（疏的）就够
+    yarnify(farMat, YARN_GROUND)
     this.root.add(flat(2400, 2400, farMat, 0, 0, -0.08))
 
     // 草地比院墙每边多 0.8m（总尺寸 +1.6），墙根外一圈不至于直接露出底板的色差；
@@ -673,11 +690,14 @@ export class TownWorld {
     this.root.add(shoulder)
 
     // 南门外的土路：从院外一直铺到门口，跟院里的村道接上
+    // 拆成变量只为织毛线：它跟村道是同一片地面，针脚必须共用同一套
+    const dirtMat = new THREE.MeshStandardMaterial({ map: dirtTexture(), color: 0xcbbfa6, roughness: 1 })
+    yarnify(dirtMat, YARN_GROUND)
     this.root.add(
       flat(
         3.4,
         13,
-        new THREE.MeshStandardMaterial({ map: dirtTexture(), color: 0xcbbfa6, roughness: 1 }),
+        dirtMat,
         0,
         TOWN.halfZ + 4.6,
         0.004,

@@ -17,6 +17,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { LAMPS, LAMP_ORDER, type LampStyle } from '../design'
 import { readGltf } from './houses'
+import { yarnify, YARN_PROP } from './yarn'
 
 import urlStreet from '@/assets/lamps/street.glb?url'
 import urlCurl from '@/assets/lamps/curl.glb?url'
@@ -148,6 +149,11 @@ async function build(loader: GLTFLoader, style: LampStyle): Promise<LampModel> {
       // 这里只补一点，别把整盏灯烧成一团光
       if (std.emissive && std.emissiveIntensity > 0 && std.emissiveMap) {
         std.emissiveIntensity = Math.min(1.6, std.emissiveIntensity * 1.2)
+      }
+      // 铁件也要裹毛线：整条街就剩这几根灯杆还光着，凑近看像塑料管。
+      // 带自发光贴图的玻璃罩跳过 —— 给会发光的罩子织针脚，等于在灯上糊一层纱
+      if (!(std.emissiveMap && std.emissiveIntensity > 0)) {
+        yarnify(std, YARN_PROP)
       }
       for (const tex of [std.map, std.emissiveMap, std.normalMap, std.roughnessMap]) {
         if (tex) {

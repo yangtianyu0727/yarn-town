@@ -25,7 +25,7 @@ import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { HOUSES, type HouseDef } from '../design'
-import { yarnify, YARN_HOUSE } from './yarn'
+import { yarnify, yarnifyAuto, YARN_HOUSE } from './yarn'
 
 import urlA from '@/assets/houses/house-a.glb?url'
 import urlB from '@/assets/houses/house-b.glb?url'
@@ -306,6 +306,10 @@ function fallbackHouse(def: HouseDef): LoadedHouse {
     mesh.castShadow = true
     mesh.receiveShadow = true
   })
+  // 兜底房子也得是毛线做的：GLB 读不出来时它是玩家唯一能看到的房子，
+  // 一身光滑塑料比"没有房子"更出戏。两扇自发光窗（intensity 0.45）照织，
+  // 那种亮度只是暖黄，压不暗针脚
+  yarnifyAuto(inner, YARN_HOUSE)
 
   const group = new THREE.Group()
   group.name = `house-${def.id}-fallback`

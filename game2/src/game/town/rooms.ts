@@ -18,7 +18,7 @@ import { createFurni, type FurniPalette } from './furniture'
 import { instantiateShelf, type ShelfModel } from './shelves'
 import { instantiateTable, type TableModel } from './tables'
 import type { AABB } from './player'
-import { yarnify, YARN_ROOM } from './yarn'
+import { yarnify, yarnifyAuto, YARN_ROOM } from './yarn'
 
 /** 室内尺寸（米）。门永远开在本地 +Z 那一面 */
 export const ROOM = {
@@ -567,6 +567,12 @@ export function buildRoom(
   }
 
   /* 摆到房子原位：门和外壳的门对齐 */
+  // 房间结构里还散着一批上面那行 for 没覆盖的材质：窗框、门框、门槛、房梁、
+  // 踢脚线、吊灯线、灯罩 —— 它们在 451–538 才一个个 new 出来，所以整组再扫一遍。
+  // 玻璃（透明 0.14）和灯泡（自发光 2.2）会被 yarnifyAuto 的判据跳过，不用单列；
+  // 门把手照织，毛线把手反而更像手作。
+  yarnifyAuto(group, YARN_ROOM)
+
   const offsetZ = halfX - d / 2
   const cos = Math.cos(def.rotY)
   const sin = Math.sin(def.rotY)

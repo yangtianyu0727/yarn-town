@@ -323,3 +323,39 @@ export function yarnifyTree(root: THREE.Object3D, opts: YarnOpts = YARN_HOUSE): 
     for (const m of mats) yarnify(m, opts)
   })
 }
+
+/**
+ * 批量织一棵子树，但**跳过本来就不该是毛线的东西**。
+ *
+ * 和 `yarnifyTree` 的区别只有一件事：多了三道过滤，所以可以放心地拿整棵
+ * 场景子树去扫，不必逐个 mesh 挑。三条判据都是踩出来的：
+ *
+ *   1. `transparent && opacity < 0.6` —— 窗玻璃、贴在地面上的染色层、
+ *      路肩那层淡土色。给这种「叠在别的东西上面」的薄片织针脚，等于把
+ *      底下那层针脚又叠一遍，两层图案频率稍有差就会互相干涉，远看是脏的。
+ *      0.6 这个界正好放过路肩（0.55）和色斑（0.18），又不误伤田地的 0.62。
+ *   2. `emissive 非黑 && emissiveIntensity >= 1.2` —— 灯泡里那颗最亮的东西。
+ *      自己会发光的物件不该有织物该有的明暗起伏，织上去只会把光压脏；
+ *      而灯罩那种微微透光的（0.4–0.95）照织，布料灯罩本来就该有织纹。
+ *   3. 名字里带 `sprite` / `glow` —— 光晕面片，它们连 Mesh 的光照都不吃。
+ *
+ * 其余（玻璃罩、门把手这种小金属件）照织：毛线小镇里把手也是毛线团，
+ * 反而更像手作。真要保留金属感，调用方自己先标 `userData.__yarnPatched`。
+ */
+export function yarnifyAuto(root: THREE.Object3D, opts: YarnOpts = YARN_HOUSE): void {
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh
+    if (!mesh.isMesh) return
+    if (/sprite|glow/i.test(mesh.name ?? '')) return
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
+    for (const m of mats) {
+      const std = m as THREE.MeshStandardMaterial
+      if (!std || !std.isMeshStandardMaterial) continue
+      if (std.transparent && std.opacity < 0.6) continue
+      const lit = std.emissive && std.emissive.getHex() !== 0 && std.emissiveIntensity >= 1.2
+      if (lit) continue
+      yarnify(std, opts)
+    }
+  })
+}
+
