@@ -134,17 +134,27 @@ export function readGltf(loader: GLTFLoader, url: string): Promise<GLTF> {
 async function buildAll(): Promise<LoadedHouse[]> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
-  const out: LoadedHouse[] = []
-  for (const def of HOUSES) {
-    try {
-      out.push(await build(loader, def))
-    } catch (err) {
-      // 一栋挂了也要保住另外五栋 —— 整批 catch 会把整个镇子清空
-      console.error(`[houses] ${def.id} ${def.name} 加载失败，先拿简易小屋顶上`, err)
-      out.push(fallbackHouse(def))
-    }
-  }
-  return out
+  // 六栋房**并行**读，不再一栋等一栋。
+  //
+  // 串行是上一版的做法（注释里写的理由是「避免多栋同时解析把首帧拖长」），
+  // 但那是在本地 dev 上得出的结论：六个文件都在内存里，串并行没差。
+  // 线上不一样 —— 每栋 220–270KB 要各自走一次网络往返，串行等于把 6 次
+  // 延迟叠起来，弱网下房子就一栋一栋往外蹦；这时候加载遮罩已经撤了，
+  // 玩家看到的就是「房子不出现、一直在闪」。并行只多花解析的 CPU，
+  // 而这段时间画面本来就压在遮罩下面，看不出来。
+  //
+  // 每栋各自 try/catch：一栋挂了只影响自己，不会把整批 Promise.all 打穿。
+  return Promise.all(
+    HOUSES.map(async (def) => {
+      try {
+        return await build(loader, def)
+      } catch (err) {
+        // 一栋挂了也要保住另外五栋 —— 整批 catch 会把整个镇子清空
+        console.error(`[houses] ${def.id} ${def.name} 加载失败，先拿简易小屋顶上`, err)
+        return fallbackHouse(def)
+      }
+    }),
+  )
 }
 
 /**
