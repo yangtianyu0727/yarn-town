@@ -93,13 +93,25 @@ const box = await page.evaluate(() => {
   return { x: r.left + r.width / 2, y: r.top + r.height / 2 }
 })
 await page.mouse.click(box.x, box.y)
-await new Promise((r) => setTimeout(r, 330))
-const mid = await page.evaluate(() => ({
-  flying: document.querySelectorAll('.artCell.flying').length,
-  dx: [...document.querySelectorAll('.artCell.flying')].map((f) =>
-    f.style.getPropertyValue('--dx'),
-  ),
-}))
+/**
+ * 点下去之后不能固定等一个时刻再采样。
+ *
+ * 球要先滑进候补槽（220ms）方块才起飞，整段飞行 440ms；而无头环境主线程
+ * 被 3D 渲染占着，`page.mouse.click` 返回时可能已经过去大半 —— 固定等 330ms
+ * 会刚好落在飞行之后，读成「没有飞行块」，误报「特效没生效」。
+ * 改成轮询等它出现：出现即取那一帧，最多等 1.6s。
+ */
+let mid = { flying: 0, dx: [] }
+for (let i = 0; i < 32; i++) {
+  mid = await page.evaluate(() => ({
+    flying: document.querySelectorAll('.artCell.flying').length,
+    dx: [...document.querySelectorAll('.artCell.flying')].map((f) =>
+      f.style.getPropertyValue('--dx'),
+    ),
+  }))
+  if (mid.flying > 0) break
+  await new Promise((r) => setTimeout(r, 50))
+}
 await page.screenshot({ path: `${OUT}/file-fly-${LEVEL}.png` })
 await new Promise((r) => setTimeout(r, 1200))
 const end = await page.evaluate(() => ({
