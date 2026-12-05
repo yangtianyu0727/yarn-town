@@ -63,10 +63,11 @@ export function setFlowerAnisotropy(n: number): void {
 async function buildAll(): Promise<Map<FlowerStyle, FlowerModel>> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
+  // 四款并行：串行下载会把 4 次往返叠在房子后面，首屏白等一轮。
+  // Map 的插入顺序由 FLOWER_ORDER 决定，结果是 as-is，跟串行版一致。
+  const list = await Promise.all(FLOWER_ORDER.map((style) => build(loader, style)))
   const out = new Map<FlowerStyle, FlowerModel>()
-  for (const style of FLOWER_ORDER) {
-    out.set(style, await build(loader, style))
-  }
+  FLOWER_ORDER.forEach((style, i) => out.set(style, list[i]!))
   return out
 }
 

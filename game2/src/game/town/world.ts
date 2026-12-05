@@ -483,6 +483,10 @@ export class TownWorld {
     this.buildDecorSpots()
     // 异步层：房子到位后才有门口花坛和室内；花坛 → 路灯 → 书架 → 桌子逐级排，
     // 一批模型解包完再下一批，避免四五个 GLB 同时解析把首帧拖长。
+    // 花坛的 GLB 现在就开下，**不等**房子 —— 它只是「摆」要等房子定位，
+    // 下载完全不用等。串在房子后面等于把 4 个文件的往返排到首屏后面，
+    // 线上首屏就是这么被拖到十几秒的（loadFlowers 内部有缓存，重复调用无副作用）。
+    void loadFlowers()
     this.housesReady = this.buildHouses()
     this.bedsReady = this.housesReady.then(() => this.flushBeds())
     // 首屏该等的三样：门、房、门口花坛。Promise.all 里任何一个 reject 都算失败，
@@ -493,21 +497,24 @@ export class TownWorld {
     )
     // 路灯排在花坛之后：两批模型各 1MB 出头，同时解会把首帧拖长
     this.lampsReady = this.bedsReady.then(() => this.flushLamps())
-    // 两个书架 1MB 不到，排在最后：屋里的东西要等房子建出来才有地方放
-    const shelvesLoading = loadShelves()
+    // 书架和桌子（一共 2.7MB）**等房子完了再开下载**。
+    // 它们只在屋里看得见，而屋子要通关 10 关才能进 —— 抢在首屏前面下载，
+    // 抢的是房子的带宽，纯粹是让玩家多等。这里只是把「什么时候发请求」推后，
+    // 解包完照样通知房间刷新，逻辑没变。
+    const shelvesLoading = this.housesReady.then(() => loadShelves())
     shelvesLoading.then((lib) => {
       this.shelfLib = lib
     })
-    this.shelvesReady = this.housesReady.then(() => shelvesLoading).then((lib) => {
+    this.shelvesReady = shelvesLoading.then((lib) => {
       this.shelfLib = lib
       this.rooms.forEach((r) => r.refreshShelf())
     })
-    // 桌子（四款 GLB）排在最末：屋里那件大件，晚一秒看不见
-    const tablesLoading = loadTables()
+    // 桌子（四款 GLB）同理，排在书架旁边
+    const tablesLoading = this.housesReady.then(() => loadTables())
     tablesLoading.then((lib) => {
       this.tableLib = lib
     })
-    this.tablesReady = this.housesReady.then(() => tablesLoading).then((lib) => {
+    this.tablesReady = tablesLoading.then((lib) => {
       this.tableLib = lib
       this.rooms.forEach((r) => r.refreshTable())
     })
