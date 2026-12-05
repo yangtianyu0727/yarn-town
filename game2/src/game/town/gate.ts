@@ -46,11 +46,23 @@ export interface LoadedGate {
 
 let pending: Promise<LoadedGate | null> | null = null
 
+/**
+ * 加载大门模型的唯一入口。
+ *
+ * 用 `pending ??= build()` 做单例：整个镇子只会解包一次 GLB，
+ * 多个调用方（碰撞、装饰、调试）拿到的是同一个 Promise，省掉重复解析 3MB 显存。
+ */
 export function loadGate(): Promise<LoadedGate | null> {
   pending ??= build()
   return pending
 }
 
+/**
+ * 真正干活的那一步：解 GLB → 转向 → 按总高缩放 → 居中贴地 → 压材质。
+ *
+ * 归一化的顺序不能颠倒：先转 -90° 再量包围盒，否则「宽 / 高」会量反，
+ * 整套比例都会拧。缩放只认总高（3.4m），门洞宽度是用比例倒推的。
+ */
 async function build(): Promise<LoadedGate | null> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)

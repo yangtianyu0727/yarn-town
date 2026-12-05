@@ -2,9 +2,21 @@
  * 程序化纹理：草地 / 石板 / 泥土
  * 用 Canvas 现画，不依赖任何外部图片，打包体积为零。
  * 关键点：所有斑点都画 3×3 偏移，保证平铺时接缝不可见。
+ *
+ * 这些图由 world.ts 统一取用：草地 / 石板 / 土路分别铺院子、村道与路肩，
+ * 光斑（glow）兼做「待建地块」的暖光和路灯脚下那圈光晕，
+ * 木牌只给程序化兜底门楼刻字。贴图在内存里只生成一遍、多处共用，
+ * 所以风格一律走「低饱和 + 大块柔斑」，避免近看单调、远看花。
  */
 import * as THREE from 'three'
 
+/**
+ * 线性同余伪随机：`s = s * 1664525 + 1013904223 (mod 2^32)`。
+ *
+ * 常量取自 Numerical Recipes，乘加各一次，比 Math.random 慢不了多少，
+ * 但种子固定 —— 同一个 seed 每次都画出同一片斑。纹理虽然只生成一次，
+ * 这条约束也保证了将来改成按需重建时，草地不会「每刷新一次换一张脸」。
+ */
 function makeRng(seed: number): () => number {
   let s = seed >>> 0
   return () => {
@@ -13,6 +25,7 @@ function makeRng(seed: number): () => number {
   }
 }
 
+/** 建一张 size × size 的离屏画布；拿不到 2D 上下文直接抛错，不静默返回黑图 */
 function createCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const c = document.createElement('canvas')
   c.width = size
@@ -23,6 +36,8 @@ function createCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2
 }
 
 /** 画一个跨边界也连续的圆点 */
+// 3×3 偏移是平铺纹理的关键：压在边上的半颗点会从对边补回来，接缝处才不留残点；
+// 椭圆横向压到 r × 0.82，是碎叶/土粒的手感，正圆看着像圆规画的。
 function wrapDot(
   ctx: CanvasRenderingContext2D,
   size: number,
@@ -44,6 +59,13 @@ function wrapDot(
   }
 }
 
+/**
+ * 统一收尾：转成 three 纹理并设好平铺参数。
+ *
+ * RepeatWrapping 是地面材质的前提（world 里按米数把 UV 放大好几倍）；
+ * colorSpace 必须标 sRGB，漏了整张图会发灰；各向异性 8 是斜看草地 / 路面时
+ * 「清晰度 vs 采样开销」的折中，低于 4 斜看就糊成一片。
+ */
 function finish(canvas: HTMLCanvasElement): THREE.Texture {
   const tex = new THREE.CanvasTexture(canvas)
   tex.wrapS = THREE.RepeatWrapping
@@ -54,6 +76,8 @@ function finish(canvas: HTMLCanvasElement): THREE.Texture {
 }
 
 /** 草地：大块柔和的明暗斑，避免整片纯色 */
+// 512px 配 world 里 3.6m 的 tile：约合 7 像素/厘米，草丝刚好看得出来，
+// 又不会因为一张图太大拖慢首帧（草地是唯一铺满全院的材质）。
 export function grassTexture(): THREE.Texture {
   const size = 512
   const [c, ctx] = createCanvas(size)
@@ -63,6 +87,8 @@ export function grassTexture(): THREE.Texture {
   ctx.fillRect(0, 0, size, size)
 
   // 大尺度渐变斑：草地因此有「起伏」和「不同草种」的感觉
+  // 26 团、半径 46～146px，比 tile 大得多，平铺后就是低频色块；
+  // 色标 0.73 起淡出，接缝两侧的浓度差不多，看不出重复的边界。
   const blobTones = ['#93b662', '#abd07c', '#8bae58', '#b3d68a', '#9cbe69']
   for (let i = 0; i < 26; i++) {
     const x = rng() * size
@@ -86,6 +112,8 @@ export function grassTexture(): THREE.Texture {
   }
 
   const tones = ['#94b662', '#a5c877', '#8fb15b', '#abcc7e', '#99bb69']
+  // 700 个中等斑点补「一撮一撮的草皮」，半径 2～10px；全用 wrapDot 画，
+  // 所以跨边界也不会断。这一步之后草地才不是几团大色块糊出来的。
   for (let i = 0; i < 700; i++) {
     wrapDot(
       ctx,
@@ -111,6 +139,9 @@ export function grassTexture(): THREE.Texture {
 }
 
 /** 广场石板：错缝铺装 */
+// 名字里的「广场」是旧版本的叫法，现在镇上没有广场，这张图只铺村道和门前小路。
+// 6 行错缝、每块宽 0.9～1.15 个行高：石板故意不方正，规整的格子一眼就是程序生成；
+// 每块再压一道 9% 白的高光，路面才对光有反应、不像一张贴纸。
 export function stoneTexture(): THREE.Texture {
   const size = 256
   const [c, ctx] = createCanvas(size)
@@ -119,6 +150,8 @@ export function stoneTexture(): THREE.Texture {
   ctx.fillStyle = '#b9b0a0'
   ctx.fillRect(0, 0, size, size)
 
+  // 6 行 × 每行 8 块的错缝排布：奇数行整体错开半块，相邻行的竖缝永远对不上，
+  // 一眼才不像瓷砖。col 从 -1 起、到 7 止，是为了盖住左右边界外露的半块。
   const rows = 6
   const h = size / rows
   for (let r = 0; r < rows; r++) {
@@ -143,6 +176,8 @@ export function stoneTexture(): THREE.Texture {
 }
 
 /** 土路：碎石与踩实的土 */
+// 128px 就够：土路只是底色，路肩那层半透明叠层和 scatter 里的石头会补上细节，
+// 画得再细也会被 0.55 的透明度盖掉一半。
 export function dirtTexture(): THREE.Texture {
   const size = 128
   const [c, ctx] = createCanvas(size)
@@ -164,6 +199,9 @@ export function dirtTexture(): THREE.Texture {
   return finish(c)
 }
 
+// 15 根草丝从底边向上弯，高 100～230px、粗细 3～7px，压满整张 256 画布：
+// scatter 里一簇草只有 0.4m 宽，贴图上的空隙会被 alphaTest 直接切掉，
+// 所以底部必须密、顶部才允许稀。颜色一律纯白，饱和度交给实例色。
 /**
  * 草叶贴图：白底透明，形状决定 alpha，颜色交给实例色去调制。
  * 用贴图面片而不是几何锥体，远看才像草而不是一排小尖刺。
@@ -202,6 +240,10 @@ export function dirtTexture(): THREE.Texture {
 /**
  * 地块底图：圆角矩形 + 羽化边缘的浅色「被踩秃的土」，颜色由材质 color 调制。
  * 不用硬边方块，就不会出现「停车场」那种一排排灰格子。
+ *
+ * 羽化不是模糊滤镜，而是 9 层内缩圆角矩形叠出来的（每层 alpha 0.23、圆角逐层收小），
+ * 越往中心越实、往边越透；内部斑驳用 clip 限制在中心区域，
+ * 免得脏点跑到透明边缘上，远看像一圈毛刺。
  */
 export function plotPadTexture(): THREE.Texture {
   const size = 256
@@ -262,6 +304,9 @@ export function plotPadTexture(): THREE.Texture {
 /**
  * 地面光斑：中心亮、边缘透明的一团暖光。
  * 标「这块地该建了」用它比竖光柱好 —— 光柱在远处是一根白柱子，很碍眼。
+ *
+ * 四段色标从暖黄 0.62 一路降到全透明，配合材质上的 AdditiveBlending：
+ * 叠在草地上只提亮、不遮挡底下的草纹理，所以光斑再大也不会像一块黄补丁。
  */
 export function glowTexture(): THREE.Texture {
   const size = 256
@@ -283,6 +328,9 @@ export function glowTexture(): THREE.Texture {
  *
  * 用贴图而不用球体几何：球体在逆光下能看出硬边和明暗，一堆小球飘上去
  * 像一串珠子；软边面片才有「烟」的蓬松感，而且只用几个像素就能画完。
+ *
+ * 三团球错开叠放（主团 40px、两团 24～26px）是「一坨烟」的最小配置：
+ * 单团就是个圆点，再多的团在 128px 里也糊成一团，浪费采样。
  */
 export function smokeTexture(): THREE.Texture {
   const size = 128
@@ -309,6 +357,10 @@ export function smokeTexture(): THREE.Texture {
 /**
  * 木牌：把字直接烘进贴图，挂在镇门口和自家门上。
  * 这些字要长在木头里，不是浮在画面上的 UI 文字，所以走 canvas 纹理这条路。
+ *
+ * 512×176 是匾额的长宽比，字高取一半（88px）；木纹的随机种子由 `text.length`
+ * 推出来，同一句话每次进游戏的纹理走向固定，换字才会换纹路。
+ * 平铺方式设成 ClampToEdge，避免匾面采样时把边缘像素卷回来。
  */
 export function signTexture(text: string): THREE.Texture {
   const w = 512

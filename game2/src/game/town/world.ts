@@ -4,6 +4,17 @@
  * v1.0 是一条村道穿过镇子：南门进来一条弯曲的路通到北头，
  * 六栋房子左右错落挂在路两边，房子之间的空隙全部用来种花。
  * 没有广场，没有十字路 —— 路本身就是小镇的骨架。
+ *
+ * 这个文件是小镇的总装配，按地形 → 村道 → 院墙 → 房子 → 地块 → 装饰一层层垒：
+ *   - buildSky / buildGround / buildFence：静止的底子，同步建完立刻可见；
+ *   - buildHouses：六栋房各自带入户路、台阶、花盆、后院，家具房间挂在同位；
+ *   - buildPlot：设施地（当前 5 块），位置和数量都以 design 的 PLOTS 为准；
+ *   - buildDecorSpots / buildRoadBeds / addStreetProps：能换款的花坛路灯；
+ *   - buildNature：花草石头，避让数据来自村道采样。
+ *
+ * 坐标约定：+Z 朝南（门口），-Z 朝北（巷子深处）；房子在 x = ±7，
+ * 院墙半宽 11.6 / 半深 18.0，玩家碰撞半径 0.42 —— 所有贴墙的摆件都要留出这条缝。
+ * 碰撞不在这里做：world 只负责长相，盒子由 TownGame 从这里导出的表里取。
  */
 import * as THREE from 'three'
 import {
@@ -52,6 +63,13 @@ import {
   stoneTexture,
 } from './textures'
 
+/**
+ * 一块设施地在场景里的全部零件。
+ *
+ * 未建成时可见的是 pad（羽化土色底）、outline（四角木桩）、fill（暖色待建填充）
+ * 和 tuft（散碎石）；建成后只剩 pad 淡淡留着，其余全藏，建筑挂进 built。
+ * pick 是一块透明圆盘，专门吃鼠标/手指，半径比地块略大，点着不费劲。
+ */
 export interface PlotVisual {
   def: PlotDef
   pad: THREE.Mesh
@@ -65,6 +83,8 @@ export interface PlotVisual {
   built: THREE.Group | null
 }
 
+// 草地和地块底图都只生成一张、全院共用：纹理是 GPU 资源，
+// 每块地面各画一张会多占显存，也会让风格出现细微差异。
 let cachedGrass: THREE.Texture | null = null
 function grassMap(): THREE.Texture {
   if (!cachedGrass) cachedGrass = grassTexture()
@@ -80,6 +100,10 @@ function plotPadMap(): THREE.Texture {
 /**
  * 铺一块水平面。tile = 一张纹理铺多少米，按世界尺度缩放 UV，
  * 这样同一张纹理铺在 3m 的小路和 41m 的草地上，颗粒大小是一样的。
+ *
+ * 默认 tile = 2.2m：草地、土路、石板用同一个密度，几种地面拼在一起
+ * 颗粒尺度才不会一个粗一个细。receiveShadow 必须开 —— 树影、房檐影
+ * 落在草地上才有实感，整个院子的地面都靠它接光。
  */
 function flat(
   w: number,
@@ -110,6 +134,9 @@ function flat(
 /* ------------------------------------------------------------ 村道几何 */
 
 /** 沿曲线生成一条带状路面（左右各偏移半宽），UV 沿路径平铺 */
+// 切线取前后采样点的差分（而不是曲线在该点的导数），急弯处法线不会突然翻转；
+// run 累加实际弧长当 V 坐标，弯道内侧的路面纹理才不会被压扁。
+// 120 段对约 35m 的村道约 0.3m 一段，转弯圆滑，顶点数也不心疼。
 function ribbon(
   curve: THREE.Curve<THREE.Vector3>,
   width: number,
@@ -153,6 +180,12 @@ function ribbon(
 
 /* ------------------------------------------------------------ 花坛数据 */
 
+/**
+ * 一处门口花坛的摆放参数，单位米，全部相对房子的本地坐标：
+ * `along` 沿房子正面平移、`out` 从墙根往外、`w` / `d` 是两个方向的长短。
+ * 注意 `w` / `d` 的字段含义和实际用法正好相反（见 buildHouseBeds 的注释）：
+ * 位置是对的，别照着字面「修正」。
+ */
 interface BedSpec {
   /** 挂在哪栋房的门口 */
   house: string
@@ -170,6 +203,10 @@ interface BedSpec {
  * 六栋房门口的花坛，**每一栋的配置都不一样**：
  * 有的门左长门右短，有的只有一侧，有的一大一小前后错开。
  * 完全对称地摆一遍最省事，也最假 —— 村子里没有两家庭院是一样的。
+ *
+ * 一共 11 处：h1–h5 各两处（门左右各一，长短和退距都不同），h6 只在门左一处。
+ * along 取 ±1.5～2.1 是门脸半宽的范围；out 0.45～0.7 是从墙根退出来的距离，
+ * 贴到 0 会跟模型自带的墙裙、台阶穿插。
  */
 const BEDS: BedSpec[] = [
   { house: 'h1', along: -1.9, out: 0.55, w: 2.2, d: 1.3 },
@@ -196,6 +233,10 @@ const BEDS: BedSpec[] = [
  * 位置写死成世界坐标，而不是「沿路的 t」—— 因为 t 算出来的点会飘到
  * 人家门口的小路上，摆出来像有人把花坛砌在路中间。
  * 这五个点都挑在「房子空档 + 地块旁边」的草地上，紧挨路缘但不挡道。
+ *
+ * r 取 0.7～0.75：直径 1.5m，摆一丛花刚好，再大就会啃到门前小路；
+ * z 从 12.4 排到 -16.2，间隔 5～7m、刻意不均匀，走起来才有「零星几处」的节奏。
+ * 路尽头那处不在这里，单独用 `road-end` 这个 key（见 addEndPiece）。
  */
 const ROAD_BEDS: { x: number; z: number; r: number }[] = [
   { x: 2.9, z: 12.4, r: 0.75 },
@@ -205,9 +246,12 @@ const ROAD_BEDS: { x: number; z: number; r: number }[] = [
   { x: 3.1, z: -16.2, r: 0.7 },
 ]
 
+// 街边小物的朝向全是 ±90°（本地 +Z 要扭向村道），提出来省得多层括号。
 const HALF_PI = Math.PI / 2
 
 /** 村道边一处空地的运行时状态 */
+// holder 只管位置和朝向，base（空花池）与 built（后期种的）都挂在它下面；
+// 换款只清 built、不动 holder —— 换款式不能把花坛挪位。
 export interface DecorVisual {
   def: DecorSpot
   /** 跟着点位走的容器（位置 / 朝向都在这儿） */
@@ -282,6 +326,7 @@ function bedIndexSeed(id: string): number {
 }
 
 /** 长出来的那一下要有点弹性，不然像凭空贴上去的 */
+// 标准 easeOutBack：c1 = 1.6 控制回弹幅度，再大像弹簧玩具，再小就只剩普通缓出。
 function easeOutBack(t: number): number {
   const c1 = 1.6
   const c3 = c1 + 1
@@ -296,6 +341,9 @@ function easeOutBack(t: number): number {
  * 撞了就顺延到下一款 —— 四款里总有一款是空出来的。
  *
  * 花坛和路灯共用这段：两边都是「一排同类东西不许挨着重样」。
+ *
+ * 先按 z 从南到北排：游标沿着街走，轮转顺序才和玩家走路的顺序一致，
+ * 相邻两处才轮得开。复杂度 O(n²)，但 n 只有二三十，不值得上空间索引。
  */
 function assignSpread<T extends string>(
   items: { id: string; x: number; z: number }[],
@@ -323,6 +371,18 @@ function assignSpread<T extends string>(
   return out
 }
 
+/**
+ * 小镇的装配总成。构造时按「静态 → 动态 → 异步」三层铺开：
+ *
+ * 1. 同步：天空、地面、村道、院墙、远景、植被、花坛位、空地、地块 —— 立刻可见。
+ *    任何异步资源失败，院子本身仍然成立，不会白屏；
+ * 2. 异步：拱门 → 六栋房 → 花坛模型 → 路灯模型 → 书架 → 桌子，逐级 then 排队；
+ *    重资源排在后面，是为了让首帧先出画面；
+ * 3. 每帧：update 只推动「长出来」的动画和指引光斑的呼吸，不做布局计算。
+ *
+ * 所有异步结果都挂在 readonly 的 Promise 上，TownGame 靠它们判断
+ * 「什么时候能安全读碰撞盒」；销毁后异步回调靠 disposed 拦住。
+ */
 export class TownWorld {
   readonly root = new THREE.Group()
   readonly plots = new Map<string, PlotVisual>()
@@ -379,15 +439,26 @@ export class TownWorld {
   private beaconMark!: THREE.Mesh
   private clock = 0
 
+  /**
+   * 建场景。参数 scene 是渲染器那个场景，院子自己挂 root；
+   * 天空、太阳、雾挂在 scene 上 —— 它们是全局氛围，不该跟着院子一起隐藏。
+   *
+   * 构造顺序就是玩家第一眼看到的顺序：先有天地和门，再有路和房子；
+   * 重资源全部异步，先保证站在门口能看见一个完整的院子。
+   */
   constructor(scene: THREE.Scene) {
     scene.add(this.root)
 
     this.laneCurve = new THREE.CatmullRomCurve3(
       LANE.map(([x, z]) => new THREE.Vector3(x, 0, z)),
     )
+    // centripetal 是 CatmullRom 里最稳的一种：均匀参数化在急弯会过冲，
+    // 这 11 个点有三个反向弯，只有 centripetal 能保证曲线不自交。
     this.laneCurve.curveType = 'centripetal'
+    // 160 个等距点给「最近路点」「栅栏沿路排布」「植被避让」共用，间距约 0.3m。
     this.laneSamples = this.laneCurve.getSpacedPoints(160)
 
+    // 同步层：天地 → 院墙 → 门（先立兜底牌坊）→ 远景与植被 → 花坛位/空地 → 地块桩
     this.buildSky(scene)
     this.buildGround()
     this.buildFence()
@@ -396,6 +467,8 @@ export class TownWorld {
     this.buildNatureLayer()
     this.buildRoadBeds()
     this.buildDecorSpots()
+    // 异步层：房子到位后才有门口花坛和室内；花坛 → 路灯 → 书架 → 桌子逐级排，
+    // 一批模型解包完再下一批，避免四五个 GLB 同时解析把首帧拖长。
     this.housesReady = this.buildHouses()
     this.bedsReady = this.housesReady.then(() => this.flushBeds())
     // 路灯排在花坛之后：两批模型各 1MB 出头，同时解会把首帧拖长
@@ -418,6 +491,7 @@ export class TownWorld {
       this.tableLib = lib
       this.rooms.forEach((r) => r.refreshTable())
     })
+    // 地块数量跟着 design.PLOTS 走，不写死 5 —— 以后改布局不用回来改这里。
     PLOTS.forEach((p) => this.buildPlot(p))
     this.beacon = this.buildBeacon()
   }
@@ -428,6 +502,7 @@ export class TownWorld {
   }
 
   /** 离给定点最近的村道中心点 —— 入户小路要连到路上 */
+  // 全量扫 160 个采样点：只在建场景时每栋房调一次，不值得做空间索引。
   nearestLane(x: number, z: number): THREE.Vector3 {
     let best = this.laneSamples[0]!
     let bestD = Infinity
@@ -443,6 +518,14 @@ export class TownWorld {
 
   /* ------------------------------------------------------ 天空 */
 
+  /**
+   * 天空：一个背面渲染的大球，按顶点高度混三段颜色；再加一个叠加发光的太阳贴片。
+   *
+   * 不用 HDR 环境贴图：镇上没有反射材质（metalness 都压得很低），
+   * 一张渐变就能顶事，还省几十 MB。球半径 420、相机远端 500：天空要大到
+   * 看不见球面边界，又要给 400m 外的远山留出绘制余量；雾色 0xe4eedd
+   * 也得贴近天空底部的暖白，远处林线才能融进天色里。
+   */
   private buildSky(scene: THREE.Scene): void {
     const sky = new THREE.Mesh(
       new THREE.SphereGeometry(420, 32, 20),
@@ -452,6 +535,8 @@ export class TownWorld {
           midColor: { value: new THREE.Color(0xc4e0f0) },
           bottomColor: { value: new THREE.Color(0xfaf0d8) },
         },
+        // 片元里按归一化高度做两段 smoothstep：-0.06～0.26 从地面暖白过渡到浅青，
+        // 0.18～0.85 再压到天顶蓝。两段故意重叠，地平线才不会出现一条色带。
         vertexShader: `
           varying vec3 vPos;
           void main() {
@@ -491,6 +576,8 @@ export class TownWorld {
     }
     const sunTex = new THREE.CanvasTexture(sunCanvas)
     sunTex.colorSpace = THREE.SRGBColorSpace
+    // 太阳不是真光源（照亮场景的是渲染器里的方向光），只是一张加色精灵：
+    // 放 170/210/-270 那么远、开 depthTest false，它就永远叠在天空上，不参与遮挡。
     const sunSprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: sunTex,
@@ -504,15 +591,28 @@ export class TownWorld {
     sunSprite.scale.setScalar(105)
     scene.add(sunSprite)
 
+    // 雾从 85m 起、380m 全遮蔽：85m 内是院子与近景，不需要雾；
+    // 再远只剩林线轮廓，雾正好把它们压成一层青灰背景，接缝看不见。
     scene.fog = new THREE.Fog(0xe4eedd, 85, 380)
   }
 
   /* ------------------------------------------------------ 地面与村道 */
 
+  /**
+   * 地面：镇外一张 2400m 的草绿底板，镇里一张带纹理的草地，再铺村道、路肩和门外土路。
+   *
+   * 四层高度只差几毫米（-0.08 / 0.002 / 0.012 / 0.024），靠 polygonOffset 加显式 y
+   * 拉开顺序：完全共面会闪，拉太开又会看出台阶。村道压草地用 -1，
+   * 正好是「看起来贴在一起、深度上又不会打架」的那一档。
+   */
   private buildGround(): void {
+    // 远景底板压到 -0.08：比院内草地低 8cm，站在墙边望出去时地平线略往下沉，
+    // 远景才不会跟院子在同一张纸上。它不用纹理，靠雾和远山遮住大片纯色。
     const farMat = new THREE.MeshStandardMaterial({ color: 0x86a957, roughness: 1 })
     this.root.add(flat(2400, 2400, farMat, 0, 0, -0.08))
 
+    // 草地比院墙每边多 0.8m（总尺寸 +1.6），墙根外一圈不至于直接露出底板的色差；
+    // tile 3.6 让一张 512 图覆盖 3.6m，约 7 像素/厘米，草丝凑近能看清。
     const grass = new THREE.MeshStandardMaterial({
       map: grassMap(),
       color: 0xffffff,
@@ -580,6 +680,13 @@ export class TownWorld {
 
   /* ------------------------------------------------------ 栅栏 */
 
+  /**
+   * 院墙：木栏杆 + 深色立柱，南面正中留 4.4m 给拱门。
+   *
+   * 门洞两侧的栏杆各缩进 2.2m（`hx - 2.2`），正好接上拱门模型；
+   * 这里只负责长相 —— 围栏碰撞在 TownGame.addFenceObstacles 里按同一尺寸另建。
+   * 改院墙尺寸时两处都得改，否则会出现「看着有墙、人却能穿过去」。
+   */
   private buildFence(): void {
     const hx = TOWN.halfX
     const hz = TOWN.halfZ
@@ -593,6 +700,8 @@ export class TownWorld {
       this.root.add(m)
     }
     ;[0.38, 0.74].forEach((y) => {
+      // 只做上下两道横杆，不做竖密条：村里没刷漆的矮栏杆就是这个密度，
+      // 条子一多就成了公园围栏，挡住院子里花的视线。
       rail(hx * 2, 0.1, 0, -hz, y)
       rail(hx - 2.2, 0.1, -(hx + 2.2) / 2, hz, y)
       rail(hx - 2.2, 0.1, (hx + 2.2) / 2, hz, y)
@@ -601,6 +710,8 @@ export class TownWorld {
     })
 
     const posts: [number, number, number][] = []
+    // 立柱间距 2.6m：再远横杆会明显下垂，再密就看出是机器排的；
+    // 南面 |x| ≤ 2.2 的柱子跳过 —— 那两根门柱由拱门模型自己带。
     const step = 2.6
     for (let v = -hx; v <= hx + 0.01; v += step) {
       posts.push([v, -hz, 0.98])
@@ -626,6 +737,8 @@ export class TownWorld {
     this.root.add(inst)
 
     // 进门右手边的纺车 —— 广场拆了，它挪到门口当迎宾
+    // 坐标必须和 scatter.ts 的 WHEEL、TownGame 里的纺车碰撞盒三处一致；
+    // 0.95 缩放 + 手转 -0.35，是让它侧对来客，轮辐不糊成一团。
     const wheel = spinningWheel()
     wheel.position.set(5.0, 0, 15.0)
     wheel.scale.setScalar(0.95)
@@ -683,6 +796,8 @@ export class TownWorld {
       sideMat,
       sideMat,
       sideMat,
+      // BoxGeometry 的材质按 +X、-X、+Y、-Y、+Z、-Z 排；第五个才是朝南的正面，
+      // 只给它贴字，其余五面用同一块木头色，省一张贴图也省得侧面露字。
       new THREE.MeshStandardMaterial({ map: signTexture('毛线小镇'), roughness: 0.92 }),
       sideMat,
     ])
@@ -714,6 +829,8 @@ export class TownWorld {
    * （`flushLamps`），跟玩家买的那四盏走同一套换款逻辑。
    */
   private addStreetProps(): void {
+    // 三盏自带路灯分布在南 / 中 / 北三段，沿路大约等距；
+    // 灯头（本地 +Z 扭 ±90°）朝村道探出，位置都落在路缘外的草地上，不占路面。
     const LAMPS_AT: [number, number, number][] = [
       [2.85, 5.6, -HALF_PI],
       [-2.95, -5.0, HALF_PI],
@@ -724,6 +841,8 @@ export class TownWorld {
     })
 
     const props: { id: 'bench' | 'mailbox'; x: number; z: number; rot: number; s?: number }[] = [
+      // 长椅放北段拐角、信箱放南门口：都是人经过时会停一下的位置；
+      // 信箱缩到 0.9，因为它是小件，原尺寸立在门口会挡住视线。
       { id: 'bench', x: -2.9, z: -15.4, rot: HALF_PI },
       { id: 'mailbox', x: 2.7, z: 17.0, rot: -HALF_PI, s: 0.9 },
     ]
@@ -738,10 +857,19 @@ export class TownWorld {
 
   /* ------------------------------------------------------ 六栋房子 */
 
+  /**
+   * 六栋房子：加载 GLB → 摆位 → 配入户路 / 台阶 / 花盆 / 后院，
+   * 同时把室内房间建在同位置（默认隐藏，进屋时与外壳互换）。
+   *
+   * 所有依附房子的装饰都在这里派发，是因为它们要用模型量出来的
+   * halfX / halfZ；将来换掉某栋房的 GLB，这些偏移会自动跟着走，
+   * 不需要回来逐个改坐标。
+   */
   private buildHouses(): Promise<LoadedHouse[]> {
     return loadHouses()
       .then((list) => {
         for (const h of list) {
+          // 房子本体只写房心坐标：朝向、贴地、居中都在 houses.ts 里归一化过了。
           h.group.position.x = h.def.x
           h.group.position.z = h.def.z
           this.root.add(h.group)
@@ -762,6 +890,8 @@ export class TownWorld {
           )
         }
         this.buildHouseBeds(list)
+        // 以下三步都依赖「六栋房都在位」才能算：路尽头收尾、街边小物、
+        // 沿路栅栏要按房子位置跳过门口，邻家房要 clone 已加载的模型。
         this.addEndPiece()
         this.addStreetProps()
         this.addRoadFences(list)
@@ -769,6 +899,8 @@ export class TownWorld {
         return list
       })
       .catch((err: unknown) => {
+        // 房子全军覆没也绝不 reject：返回空表，院子里还剩地面、植被和地块，
+        // 玩法照样能推进；只是少了六栋房，比整局白屏强得多。
         console.warn('[houses] GLB 加载失败', err)
         return []
       })
@@ -790,6 +922,7 @@ export class TownWorld {
     const near = this.nearestLane(wall.x, wall.z)
     const dir = new THREE.Vector3(wall.x - near.x, 0, wall.z - near.z)
     const len = dir.length()
+    // 太短说明墙根已经贴着路缘（h6 这种大房子），再铺就是一块补丁，直接不铺。
     if (len < 0.5) return
     dir.normalize()
 
@@ -839,8 +972,10 @@ export class TownWorld {
     let lx = dx * cos - dz * sin
     let lz = dx * sin + dz * cos
 
+    // 房间盒子位于房子前半部（从墙根往里 ROOM.d），这里先把点换算到房子的本地坐标系。
     const hw = ROOM.w / 2 + ROOM.wall + 0.45
     const hd = ROOM.d / 2 + ROOM.wall + 0.45
+    // 落在盒外原样返回；在盒里就沿较近的一条边顶出去 —— 走最短距离，装饰不会突然跳远。
     if (Math.abs(lx) >= hw || Math.abs(lz) >= hd) return [x, z]
 
     if (hw - Math.abs(lx) < hd - Math.abs(lz)) {
@@ -871,6 +1006,8 @@ export class TownWorld {
     const leafGeo = new THREE.IcosahedronGeometry(0.26, 0)
     const bloomGeo = new THREE.SphereGeometry(0.075, 6, 4)
 
+    // 三只盆的配置是「沿门脸偏移 / 离墙距离 / 缩放」：右一、左一、再往外一只小的，
+    // 门口才像天天有人进出；等高摆一排就成了样板房。
     const spots: [number, number, number][] = [
       [1.15, 0.4, 1.0],
       [-1.25, 0.45, 0.9],
@@ -919,6 +1056,7 @@ export class TownWorld {
     const pz = dx
 
     // 门朝 +dir，房子背后是 -dir：树要种在背后偏侧，正好落进同侧两栋之间的空档
+    // 四个参数是「沿门脸偏移 / 离墙距离 / 缩放」；back 越大越靠外，树冠从房缝里探出来。
     const specs: [number, number, number][] = [
       [3.4, 1.2, 0.95],
       [-3.4, 1.6, 0.88],
@@ -975,6 +1113,8 @@ export class TownWorld {
     const postGeo = new THREE.BoxGeometry(0.09, 0.72, 0.09)
     postGeo.translate(0, 0.36, 0)
 
+    // idx 是全局段计数：每 3 段跳 1 段，栅栏断断续续才像村里人手钉的；
+    // 沿路 t 从 0.05 到 0.95、步长 0.062，两侧同时排，段距约 2.1m。
     let idx = 0
     for (const side of [1, -1]) {
       for (let t = 0.05; t < 0.95; t += 0.062) {
@@ -1024,6 +1164,8 @@ export class TownWorld {
   }
 
   /** 路尽头的收尾：两棵大树 + 一圈矮花，告诉玩家「到头了」 */
+  // 两棵树分在路两侧、缩放差 1/4（1.2 / 0.92），挡住视线但不封死路；
+  // 花坛放在两树之间偏北 1m，正好读成「路的终点」。
   private addEndPiece(): void {
     const end = this.laneCurve.getPointAt(1)
     const tree = createBuilding('tree')
@@ -1039,6 +1181,8 @@ export class TownWorld {
   }
 
   /** 门口一块石台阶，把房子和入户小路接上 */
+  // 1.7 × 0.7 的薄板比门略宽，进出时脚不会踩在草上；
+  // 厚 0.1、抬高到 0.05，等于半埋进草里，正面看只有 5cm 的台沿。
   private addDoorStep(h: LoadedHouse): void {
     const def = h.def
     const dx = Math.sin(def.rotY)
@@ -1056,6 +1200,9 @@ export class TownWorld {
   }
 
   /** 镇外远处的两栋邻家：用已经加载好的模型 clone，共享几何体，几乎不花性能 */
+  // 挑第 2、4 栋（i * 2 + 1）当邻家，造型跟院内六栋不撞脸；
+  // clone(true) 共享几何体与材质，只多两个 draw call；y = -0.075 是镇外地面的高度。
+  // 朝向统一用 atan2(-x, -z) 扭向院子，隔着矮栅栏看出去能看见它们的正面。
   private addNeighbors(list: LoadedHouse[]): void {
     const picks: [number, number, number][] = [
       [-30, 12, 0.9],
@@ -1172,6 +1319,7 @@ export class TownWorld {
   }
 
   /** 路边零散的圆花坛（不依赖房子，先排） */
+  // key 统一走 bedKey('road', '', 序号)，跟存档、decorNodes 用的是同一个 id。
   private buildRoadBeds(): void {
     ROAD_BEDS.forEach((rb, i) => {
       this.queueBedRound(bedKey('road', '', i), rb.x, rb.z, rb.r)
@@ -1180,6 +1328,8 @@ export class TownWorld {
 
   /** 房子门口的花坛：按「墙根往外的距离」摆，所以必须等模型量完尺寸 */
   private buildHouseBeds(list: LoadedHouse[]): void {
+    // seen 记每栋房已经排到第几处，key 才能稳定成 bed-h1-0 / bed-h1-1。
+    // 不拿 BEDS 的全局下标当 key：以后在中间插一处，所有存档都会错位到别人家。
     const seen: Record<string, number> = {}
     for (const bed of BEDS) {
       const h = list.find((x) => x.def.id === bed.house)
@@ -1204,6 +1354,8 @@ export class TownWorld {
 
   /** 花坛模型到齐后统一摆：分配款式 → 逐个 clone → 记碰撞盒 */
   private flushBeds(): Promise<void> {
+    // 加载失败不 reject：这些位置先空着（门口和路边暂不长花），
+    // 不影响房子、通行和后续建造；模型到了还能补种。
     return loadFlowers()
       .then((lib) => {
         this.flowerLib = lib
@@ -1300,6 +1452,9 @@ export class TownWorld {
 
   private layoutBeds(): void {
     if (!this.flowerLib) return
+    // 先算一版默认分配并记进 defaultBedStyles（新档要拿它落盘），
+    // 再逐处摆：存档里指定过就用存档的，否则用刚算的。
+    // 顺序不能反 —— 先摆后算的话，落盘的默认值会变成「已经覆盖过的结果」。
     const auto = this.assignBedStyles()
     for (const bed of this.bedQueue) {
       const fallback = auto[bed.id] ?? FLOWER_ORDER[0]!
@@ -1344,6 +1499,8 @@ export class TownWorld {
 
   private layoutLamps(): void {
     if (!this.lampLib) return
+    // 跟 layoutBeds 同一套路：先算出默认款写进 defaultLampStyles，再让存档覆盖。
+    // 路灯的 SPREAD 是 7.5m（花坛 4.2m）：灯比花坛大得多，站远了才看得出重样。
     const auto = assignSpread(this.lampQueue, LAMP_ORDER, LAMP_SPREAD)
     for (const lamp of this.lampQueue) {
       const fallback = auto[lamp.id] ?? LAMP_ORDER[0]!
@@ -1379,6 +1536,7 @@ export class TownWorld {
     // 固定整数微抖：同一款在两处不会像复制品，但每次进游戏长得一样
     const seed = bedIndexSeed(lamp.id)
     piece.rotation.y = ((seed % 7) - 3) * 0.02
+    // 起始 y 压到 0.02（几乎贴地）再交给 growing 拉高：播放的就是「从地里冒出来」那一下。
     piece.scale.set(1, 0.02, 1)
     holder.add(piece)
     this.growing.push({ obj: piece, t: 0 })
@@ -1409,6 +1567,8 @@ export class TownWorld {
    */
   private makeLampRig(inst: LampModel): THREE.Group {
     const rig = new THREE.Group()
+    // 强度 5.5、半径 7m、衰减 1.8：只照亮灯脚一小圈，远处交给太阳；
+    // 参数再大，几盏灯一起开就会把整条街照成夜景，跟白天对不上。
     const light = new THREE.PointLight(0xffcf94, 5.5, 7, 1.8)
     light.position.copy(inst.head)
     rig.add(light)
@@ -1451,6 +1611,8 @@ export class TownWorld {
    * 会在离灯杆 0.4m 的地方撞上看不见的墙。
    */
   private writeLampBox(lamp: QueuedLamp, inst: LampModel): void {
+    // 把底座矩形转到世界轴：|cos|·hw + |sin|·hd 就是旋转后在 X 上的半宽，Z 同理。
+    // 碰撞表只认 AABB，这一步是把 OBB 包成最小 AABB 的标准做法。
     const cos = Math.abs(Math.cos(lamp.rot))
     const sin = Math.abs(Math.sin(lamp.rot))
     const hw = cos * inst.baseHalfX + sin * inst.baseHalfZ
@@ -1509,6 +1671,8 @@ export class TownWorld {
     }
     node.style = style
 
+    // 长边决定摆 1 个还是 2 个：一个模型宽 2·halfX + 0.12m 缝隙，
+    // 长边够 1.5 个模型宽，四舍五入后就会并排两个，否则只摆一个。
     const long = Math.max(bed.span, bed.depth)
     const step = model.halfX * 2 + 0.12
     const count = Math.max(1, Math.min(2, Math.round(long / step)))
@@ -1521,6 +1685,8 @@ export class TownWorld {
 
     let halfX = 0
     let halfZ = 0
+    // 并排的两个沿本地长边对称展开（t = ±step/2），转角、缩放各按 seed 微抖；
+    // 循环里顺便累积实例实际占到的半宽 / 半深，最后一次性写进碰撞盒，不再二次测量。
     for (let k = 0; k < count; k += 1) {
       const inst = instantiateFlower(lib, style)
       if (!inst) continue
@@ -1556,6 +1722,8 @@ export class TownWorld {
    * 而且**改字段而不是换对象**：TownGame 已经把盒子的引用塞进障碍表了。
    */
   private writeBedBox(bed: QueuedBed, halfX: number, halfZ: number): void {
+    // 收到 86%：花坛外圈是松散叶片，贴边走过时不该被看不见的空气挡住；
+    // 但收得太狠玩家又能从花里穿过去，0.86 是这两头的折中。
     const bx = halfX * 0.86
     const bz = halfZ * 0.86
     let box = this.bedBoxById.get(bed.id)
@@ -1761,6 +1929,8 @@ export class TownWorld {
    */
   private makeDecorLamp(): THREE.Group {
     const g = new THREE.Group()
+    // 自下而上：石墩 → 铁箍 → 细杆 → 灯头，顶端落在 3.02m：
+    // 再高比房檐还抢眼，再矮又不像一盏街灯。
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.3, 0.32, 14), this.curbMat)
     foot.position.y = 0.16
     foot.castShadow = true
@@ -1773,6 +1943,8 @@ export class TownWorld {
     const ring = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.05, 12), this.metalMat)
     ring.position.y = 2.55
 
+    // 灯罩用自发光暖色方块（emissiveIntensity 1.3）：白天也看得出「亮着」，
+    // 不用真去调一盏只在夜里才开的灯。
     const glass = new THREE.Mesh(
       new THREE.BoxGeometry(0.32, 0.4, 0.32),
       new THREE.MeshStandardMaterial({
@@ -1812,6 +1984,8 @@ export class TownWorld {
 
     g.add(foot, collar, pole, ring, glass, cap, tip)
 
+    // 兜底灯的光比 GLB 款略强（强度 7 对 5.5、半径 8m 对 7m）：
+    // 它没有灯罩的聚光结构，得靠参数补回一点存在感。
     const light = new THREE.PointLight(0xffcf94, 7, 8, 1.8)
     light.position.y = 2.52
     g.add(light)
@@ -1848,7 +2022,10 @@ export class TownWorld {
     return g
   }
 
+  /** 村道边十处空地的静态部分：容器 + 空花池 + 空的 built 组 */
   private buildDecorSpots(): void {
+    // 十处全部先立「空花池」：use 只决定购买面板默认推荐哪种，
+    // 实际种什么由 placeDecor 决定，所以这里不按 use 分流。
     DECOR_SPOTS.forEach((spot) => {
       const holder = new THREE.Group()
       holder.position.set(spot.x, 0, spot.z)
@@ -1883,6 +2060,13 @@ export class TownWorld {
 
   /* ------------------------------------------------------ 远景 */
 
+  /**
+   * 远景：远山、近丘、院墙外树林、云，全部程序化。
+   *
+   * 远景没有近看的细节，用模型纯属浪费；hillGeo 把半球顶点按两层正弦推一下
+   * 再压扁，轮廓就不是标准圆弧，远看才有褶皱。山从院墙外二三十米铺到 480m，
+   * 云浮在 40～56m 高空；近丘还在雾区之内，所以统一用 flatShading 的整面着色。
+   */
   private buildScenery(): void {
     const hillGeo = (r: number, hgt: number): THREE.SphereGeometry => {
       const geo = new THREE.SphereGeometry(r, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2)
@@ -1900,6 +2084,7 @@ export class TownWorld {
       return geo
     }
 
+    // [x, z, 半径, 高度, 颜色]：一律压到 y = -4 埋掉半球底部，只露山脊。
     const hillsFar: [number, number, number, number, number][] = [
       [-210, -380, 150, 50, 0x8fa87c],
       [180, -430, 175, 60, 0x93ab7f],
@@ -1918,6 +2103,8 @@ export class TownWorld {
       this.root.add(m)
     })
 
+    // 近丘 [x, z, 半径, 高度]：半径 20～24m、高 3～4m，中心离镇心约 40m。
+    // 把视野下方那一大块空草地收住；比远山矮一档，不跟屋顶抢天际线。
     const hillsNear: [number, number, number, number][] = [
       [-32, -34, 24, 4.0],
       [34, -30, 22, 3.6],
@@ -1934,6 +2121,8 @@ export class TownWorld {
     })
 
     // 院墙外的树林：把镇子围起来，从路上看出去不会是一整片空草地
+    // 24 棵全部落在院墙外，最近的也离墙 4m 以上，树冠不会压到房顶；
+    // 转角由坐标线性推出来（x*0.73 + z*0.31），既不是随机也不整齐，看着像自然长歪的。
     const trees: [number, number, number][] = [
       [-19, 22, 1.0], [-24, 12, 0.9], [-20, 2, 1.1], [-25, -10, 1.0],
       [19, 24, 0.95], [24, 14, 1.05], [20, 2, 0.95], [26, -8, 1.1],
@@ -1950,6 +2139,8 @@ export class TownWorld {
       this.root.add(t)
     })
 
+    // 云带一点自发光（0.34）：全靠太阳照的话背光面是灰块，
+    // 加一点 emissive 才有「被光照透」的棉花感；flatShading 让每团球有面块。
     const cloudMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       roughness: 1,
@@ -1964,6 +2155,8 @@ export class TownWorld {
     ]
     clouds.forEach(([x, y, z, s]) => {
       const c = new THREE.Group()
+      // 一朵云固定 5 个球：主体 7、两侧 5/4.4、上方 4.6/3.6 补出蓬松顶，
+      // 比例写死、只整体乘 s，云与云之间才不会一朵胖一朵瘦。
       const puffs: [number, number, number, number][] = [
         [0, 0, 0, 7],
         [7.5, -1.4, 1.2, 5],
@@ -1986,15 +2179,25 @@ export class TownWorld {
   /* ------------------------------------------------------ 植被 */
 
   private buildNatureLayer(): void {
+    // 把村道采样点交给 scatter 做避让；它内部是模块级变量，所以这一步必须
+    // 在 laneSamples 算好之后、任何其他世界实例建立之前。
     buildNature(this.root, { laneSamples: this.laneSamples })
   }
 
   /* ------------------------------------------------------ 指引光斑 */
 
+  /**
+   * 指引光斑：地面暖光 + 细光环 + 悬空小晶体，只出现在「下一块该建的地」。
+   *
+   * 刻意不用竖光柱：远处看它是一根白柱子，比任何东西都抢眼，抬头时会戳到画面上沿。
+   * 贴地光斑在视野下方，看房子、看路都不挡；静态零件在这里搭好，
+   * 呼吸和浮动留给 update 每帧算。
+   */
   private buildBeacon(): THREE.Group {
     const g = new THREE.Group()
 
     const glowGeo = new THREE.PlaneGeometry(7.4, 7.4)
+    // 7.4m 见方：比 plotSize 4.4 大一圈，光晕漫到格子外的草地上，边界才不生硬。
     glowGeo.rotateX(-Math.PI / 2)
     this.beaconGlow = new THREE.Mesh(
       glowGeo,
@@ -2011,6 +2214,8 @@ export class TownWorld {
     )
     this.beaconGlow.position.y = 0.08
 
+    // 细环内径 2.0 / 外径 2.26：正好圈住地块本体。不画实心光圈，
+    // 是为了不盖住地块底图的土色，也让「地块」和「待建」两种信息分得开。
     const ringGeo = new THREE.RingGeometry(2.0, 2.26, 40)
     ringGeo.rotateX(-Math.PI / 2)
     this.beaconRing = new THREE.Mesh(
@@ -2027,6 +2232,7 @@ export class TownWorld {
     )
     this.beaconRing.position.y = 0.09
 
+    // 悬空的小晶体是视线焦点：正午的强光下，纯贴地光斑很容易被看漏。
     this.beaconMark = new THREE.Mesh(
       new THREE.OctahedronGeometry(0.34, 0),
       new THREE.MeshStandardMaterial({
@@ -2045,6 +2251,8 @@ export class TownWorld {
     return g
   }
 
+  /** 点亮某块地的指引；传 null 关闭 */
+  // null 或查不到 id 都直接藏起来 —— 调用方不用自己校验，传什么进来都安全。
   setBeacon(plotId: string | null): void {
     if (!plotId) {
       this.beacon.visible = false
@@ -2072,6 +2280,9 @@ export class TownWorld {
     this.beaconMark.position.y = 1.4 + k * 0.55
   }
 
+  /** 推动「长出来」的动画；统一 0.7s，结束时把缩放写死成目标值 */
+  // 只让 Y 走 easeOutBack、X/Z 直接给 rest：观感上是「纵向弹起」，
+  // 整体等比放大反而像充气。动画结束即出列，不在数组里留空转。
   private updateGrowing(dt: number): void {
     if (this.growing.length === 0) return
     for (let i = this.growing.length - 1; i >= 0; i--) {
@@ -2090,6 +2301,13 @@ export class TownWorld {
 
   /* ------------------------------------------------------ 地块 */
 
+  /**
+   * 一块待建设施地的静态零件：羽化土色底 + 四角木桩 + 待建暖光填充 + 散碎石 + 拾取盘。
+   *
+   * 底图尺寸取 plotSize + 0.9：羽化边要落在格子外，四角木桩才不会戳在色块正中。
+   * 木桩只在「轮到你建」时显示，建成后连底图一起淡掉；tuft 那几块小石子
+   * 让空地看着像翻过土的地，而不是一块干净的色板。
+   */
   private buildPlot(def: PlotDef): void {
     const zone = ZONE_BY_ID[def.zone]
     const size = TOWN.plotSize
@@ -2101,6 +2319,8 @@ export class TownWorld {
       metalness: 0,
       transparent: true,
       opacity: 0.76,
+      // 0.76 让地皮色和草地纹理都透出来一点，压太实就成了贴在地上的一块色板；
+      // polygonOffset -2 把它稳稳压在地面之上，避免与草地共面闪烁。
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,
@@ -2118,6 +2338,7 @@ export class TownWorld {
     postGeo.translate(0, 0.17, 0)
     const capMat = new THREE.MeshStandardMaterial({ color: 0xe0c69c, roughness: 0.9 })
     const corner = size / 2 - 0.1
+    // 四根桩各往里收 0.1m，桩脚才贴在地块边上；再往外就悬在草地上了。
     ;[
       [-corner, -corner],
       [corner, -corner],
@@ -2133,6 +2354,7 @@ export class TownWorld {
       outline.add(cap)
     })
 
+    // fill 是「轮到你建」时的暖色高亮层，平时 opacity = 0，调用方通过 fillMat 改它。
     const fillMat = new THREE.MeshBasicMaterial({
       map: plotPadMap(),
       color: 0xfff0cf,
@@ -2151,6 +2373,7 @@ export class TownWorld {
       flatShading: true,
     })
     const stoneGeo = new THREE.IcosahedronGeometry(0.11, 0)
+    // 6 块碎石的位置是手写的：避开四角木桩和正中，免得挡住宿主要盖的那栋建筑。
     const spots: [number, number, number][] = [
       [-1.3, -1.0, 1.0], [1.1, -1.3, 0.85], [-1.2, 1.1, 0.9],
       [1.3, 1.2, 0.75], [0.2, -0.3, 0.8], [-0.6, 1.5, 0.7],
@@ -2164,6 +2387,8 @@ export class TownWorld {
       tuft.add(m)
     })
 
+    // 拾取盘半径 2.5，比地块半宽 2.2 大一圈：点在格子外一点也能选中；
+    // opacity 0 只是看不见，射线检测照样命中，plotId 借此反查是哪块地。
     const pick = new THREE.Mesh(
       new THREE.CircleGeometry(2.5, 18),
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
@@ -2201,6 +2426,8 @@ export class TownWorld {
     this.plots.forEach((v, id) => {
       const isActive = activeIds.includes(id)
 
+      // 三档：已建成 0.34（淡痕，说明这里曾是地块）、轮到它 0.42 配暖色、
+      // 还没轮到 0.14 —— 要淡到不抢视线，又得让玩家看见「后面还有几处」。
       v.pad.visible = true
       v.padMat.opacity = v.built ? 0.34 : isActive ? 0.42 : 0.14
       v.padMat.color.setHex(v.built ? 0xcdc8ac : isActive ? 0xd9d5b2 : 0xcbd0ad)
@@ -2220,6 +2447,8 @@ export class TownWorld {
     })
   }
 
+  /** 建成：摆上建筑，收起木桩、暖光与碎石 */
+  // 已经建过就直接返回 null —— 同一块地不能建两栋，调用方靠 null 判断「这次没建成」。
   showBuilding(plotId: string, buildingId: BuildingId): THREE.Group | null {
     const v = this.plots.get(plotId)
     if (!v || v.built) return null

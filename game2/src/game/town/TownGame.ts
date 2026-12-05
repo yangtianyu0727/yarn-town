@@ -1,5 +1,21 @@
 /**
  * 小镇场景编排：相机双模式切换、建造生长动画、拾取、玩家交互
+ *
+ * 这个类是「内核」，**不 import pinia、不 import 任何 store**。
+ * 它需要的外部状态（这扇门还差几关、屋里摆了什么、街边种了什么）
+ * 全部由外壳用回调/读取函数注入：`setDoorNeed(fn)`、`setDecorState(...)`。
+ * 好处是 game 目录可以脱离 Vue 单独跑（调试页、单文件版都靠这一点），
+ * 换存档格式时只需要外壳改一个函数，内核一行不动。
+ *
+ * 另一个约定：这里几乎所有东西都是「异步到位」的 —— 房子、花坛、路灯、
+ * 拱门各自一个 Promise。所以每个 then 里都要先查 `this.disposed`，
+ * 否则退出场景后回调还会往已释放的 scene 里塞对象。
+ *
+ * 两套相机：
+ *   - `fps`：玩家在街上走，相机由 Player 每帧写入
+ *   - `god`：俯瞰全镇，轨道绕原点转，用来点地块建造
+ * 切换走一段 1 秒左右的缓动，中间不做任何输入判定 ——
+ * 不然过渡途中按空格会触发一个「看不见的门」。
  */
 import * as THREE from 'three'
 import { BUILDING_FOOTPRINT } from './buildings'
@@ -27,13 +43,24 @@ import {
   type TableStyle,
 } from '../design'
 
+/** 相机模式：第一人称逛街 / 俯瞰建造 */
 export type CameraMode = 'fps' | 'god'
 
+/**
+ * 内核需要的存档快照：哪些地块建了什么、当前这一关开放哪些地块。
+ *
+ * 传一个 getter 进来（constructor 的 getState），每帧现取 ——
+ * 建造完一帧内就能看到新房子，不用等外壳通知。
+ */
 export interface TownState {
   built: Record<string, BuildingId>
   activeIds: string[]
 }
 
+/**
+ * 外壳与内核之间唯一的通道：全是可选的回调，内核只调、不实现。
+ * 少传一个不会崩（都带 `?.`），只是那一类提示不弹。
+ */
 export interface TownCallbacks {
   onNearPlot?: (plotId: string | null) => void
   /** 走到某扇门前（id / 房名），离开时传 null */
@@ -68,6 +95,10 @@ export interface TownCallbacks {
   onLockBlocked?: () => void
 }
 
+/**
+ * 一段相机缓动。from/to 都存成副本 —— 起手那一刻的相机姿态
+ * 必须冻结，否则玩家在过渡途中还在转视角会把插值起点带跑。
+ */
 interface Transition {
   t: number
   dur: number
@@ -84,31 +115,48 @@ const HEMI_OUT = 1.28
 // 室内压到 0.34：外面亮了，室内不跟着抬一点会显得发灰
 const HEMI_IN = 0.34
 
+// 俯瞰机位：仰角 0.58 rad（约 33°）、距原点 38.5m。
+// 这个距离刚好把整个院子收进 58° 视角里还留一点边；
+// 拉到 45m 以上房子小得看不清门，缩到 32m 四角就开始被裁。
 const GOD_PITCH = 0.58
 const GOD_RADIUS = 38.5
+// 视点中心往 -Z 偏 1.5m：房子都在街北侧，构图重心跟着北移，南边土路留白
 const GOD_TARGET = new THREE.Vector3(0, 0, -1.5)
 
+/** 标准缓入缓出（三次），进出俯瞰模式用 —— 两头慢、中间快，看着不突兀 */
 function easeInOut(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
 }
 
+/**
+ * 回弹缓出（overshoot）。c1 = 1.5 决定过冲幅度：终点前会冲出去约 5%，
+ * 再弹回来 —— 房子「长出来」时的那一下弹性就靠它，大了像果冻，小了没劲。
+ */
 function easeOutBack(t: number): number {
   const c1 = 1.5
   const c3 = c1 + 1
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2)
 }
 
+/**
+ * 整个小镇的运行时。一个页面只 new 一个，dispose 之后不能再复用
+ * （内部所有异步回调都靠 `disposed` 旗子自检，重建要 new 一个新的）。
+ */
 export class TownGame {
   private readonly renderer: THREE.WebGLRenderer
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
   private readonly world: TownWorld
   private readonly player = new Player()
+  /** 当前按住的键（小写）。只收 WASD / 方向键 / shift，其它一概不记 */
   private readonly keys = new Set<string>()
+  /** 俯瞰模式下点选地块用的射线 */
   private readonly raycaster = new THREE.Raycaster()
   private lastTime = 0
 
+  /** 街上所有静态障碍（墙、房、家具）。进屋后换成 roomBoxes */
   private obstacles: AABB[] = []
+  /** 正在播放生长动画的对象，t 从 0 走到 1 就出队 */
   private growing: { obj: THREE.Object3D; t: number }[] = []
   private transition: Transition | null = null
   private mode: CameraMode = 'fps'
@@ -144,25 +192,40 @@ export class TownGame {
   private roomPending: (() => void) | null = null
   /** 黑场盖满的时刻（performance.now）。用真时间算，别累加 dt —— 掉帧时 dt 会被 clamp，0.2 秒会拖成一秒多 */
   private roomUntil = 0
+  /** 俯瞰模式的水平转角，拖鼠标改它；进出 god 不重置，玩家上次转到哪就停在哪 */
   private godYaw = 0
   private raf = 0
+  /** 按下时的屏幕坐标，抬起时跟它比距离，判断这一下是「点」还是「拖」 */
   private downAt = { x: 0, y: 0 }
+  /** 本次按下累计移动的像素量。超过 8 就当成拖动，不触发地块选中 */
   private dragMoved = 0
   private dragging = false
+  /** 指针锁定被浏览器拒过一次之后就不再申请，退回拖动看视角 */
   private lockBlocked = false
   private lockState = false
   /** 半球光：进屋要压暗（屋里没天空，只剩草绿的地面色会把墙染绿） */
   private hemi!: THREE.HemisphereLight
   private disposed = false
 
+  /**
+   * 外壳让它暂停（比如弹了结算面板）。只停玩家移动和交互检测，
+   * 渲染和动画照跑 —— 面板背后的小镇还得是活的。
+   */
   paused = false
 
+  /**
+   * 装配整个场景。构造函数里干的事很多，顺序是有讲究的：
+   * 先 renderer / camera，再按显卡能力灌各向异性，然后建 world、
+   * 补碰撞、绑事件，最后才起主循环 —— 反过来的话第一帧会在
+   * world 还没就绪时渲染。
+   */
   constructor(
     private readonly host: HTMLElement,
     private readonly getState: () => TownState,
     private readonly cb: TownCallbacks = {},
   ) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
+    // 像素比封顶 2：3x 屏上再往上拉只是白烧 GPU，边缘锯齿肉眼已经看不出来
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
@@ -175,6 +238,9 @@ export class TownGame {
     this.renderer.domElement.style.height = '100%'
     host.appendChild(this.renderer.domElement)
 
+    // FOV 58°：第一人称比常见的 70 窄一截，透视变形小、房子不容易「倒」；
+    // near 0.1 够用（玩家不会把脸贴到墙上，碰撞半径 0.42 挡着），
+    // far 500 把远处天空盒也包进来
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 500)
     this.camera.position.set(this.player.position.x, this.player.eyeHeight, this.player.position.z)
 
@@ -188,6 +254,8 @@ export class TownGame {
 
     this.setupLights()
     this.world = new TownWorld(this.scene)
+    // 碰撞盒按来源分五批加：纺车是死的、房子要等异步、门和围栏分开放，
+    // 每批单独一个函数，出问题好定位是哪一类挡错了
     this.addWheelObstacle()
     this.addHouseObstacles()
     this.addGateObstacles()
@@ -225,20 +293,31 @@ export class TownGame {
 
   /* ------------------------------------------------------ 初始化 */
 
+  /**
+   * 三盏灯定下整个镇的光：半球光（天光 + 地面反射）、一盏投影的太阳、
+   * 一盏不投影的补光。没有环境贴图，全靠这三盏撑住体积感。
+   */
   private setupLights(): void {
     this.hemi = new THREE.HemisphereLight(0xe7f4ff, 0x93a86a, HEMI_OUT)
     this.scene.add(this.hemi)
 
+    // 太阳放在 +X+Z 的东南方向：房子都朝南，这样正脸是亮的、背面进阴影，
+    // 从门口看过去有明暗层次。强度 2.05 配 ACES + 1.06 曝光是调平的结果
     const sun = new THREE.DirectionalLight(0xfff2da, 2.05)
     sun.position.set(28, 42, 22)
     sun.castShadow = true
+    // 2048 的阴影图：再低屋檐下的影子会出锯齿，再高在集显上开始掉帧
     sun.shadow.mapSize.set(2048, 2048)
+    // 正交投影范围 ±44：院子只有 23×36，但太阳是斜的，影子会拖到院外，
+    // 范围按院子两倍多留 —— 卡得太紧的话远处的房子会整块丢阴影
     sun.shadow.camera.left = -44
     sun.shadow.camera.right = 44
     sun.shadow.camera.top = 44
     sun.shadow.camera.bottom = -44
     sun.shadow.camera.near = 1
     sun.shadow.camera.far = 150
+    // bias / normalBias 一起调：单靠 bias 会让墙角漏光，加 normalBias
+    // 把采样点沿法线推 2cm，细窄的窗框才不会出现条纹
     sun.shadow.bias = -0.0006
     sun.shadow.normalBias = 0.02
     this.scene.add(sun)
@@ -249,6 +328,11 @@ export class TownGame {
     this.scene.add(fill)
   }
 
+  /**
+   * 所有事件都在这里挂上，dispose 里逐个摘掉 —— 两边必须一一对应，
+   * 漏一个就会在退出场景后继续收到事件（典型的「切关卡后视角还在转」）。
+   * 键盘挂在 window 上是因为焦点可能落在 canvas 之外。
+   */
   private bindEvents(): void {
     window.addEventListener('resize', this.resize)
     window.addEventListener('keydown', this.onKeyDown)
@@ -263,6 +347,10 @@ export class TownGame {
     window.addEventListener('blur', this.onPointerLeave)
   }
 
+  /**
+   * 鼠标移出画布 / 窗口失焦：立刻停人。
+   * 不这么做的话 keyup 会丢在画布外，人一直往墙里走。
+   */
   private onPointerLeave = (): void => {
     this.dragging = false
     this.player.stop()
@@ -270,6 +358,12 @@ export class TownGame {
 
   /* ------------------------------------------------------ 状态同步 */
 
+  /**
+   * 把世界对齐到存档：把该建但还没建的地块补上。
+   *
+   * 只补不删 —— 游戏里没有「拆房子」，所以存档少了什么不代表要拆掉，
+   * 直接跳过就行。animate=true 时新房子从压扁状态弹起来。
+   */
   syncFromState(animate: boolean): void {
     const st = this.getState()
     for (const [plotId, bid] of Object.entries(st.built)) {
@@ -279,6 +373,8 @@ export class TownGame {
       if (!g) continue
       this.addObstacle(plotId, bid)
       if (animate) {
+        // 从 2cm 高开始长：0 会让矩阵退化（scale 为 0 时法线算不出来，
+        // 某些显卡上会整块变黑），2cm 视觉上跟 0 没区别
         g.scale.set(1, 0.02, 1)
         this.growing.push({ obj: g, t: 0 })
       }
@@ -288,6 +384,13 @@ export class TownGame {
     this.world.setBeacon(st.activeIds[0] ?? null)
   }
 
+  /**
+   * 给一件新家具补碰撞盒。
+   *
+   * 家具的碰撞尺寸是「本地宽 × 本地深」，地块转过 90° 之后两者要对调。
+   * 判断方法：|sin(rotY)| > 0.5 就是转了接近 90°（或 270°），
+   * 用三角函数而不是列 0/90/180/270 四档，是因为地块角度本来就是任意值。
+   */
   private addObstacle(plotId: string, bid: BuildingId): void {
     const def = PLOT_BY_ID[plotId]
     const fp = BUILDING_FOOTPRINT[bid]
@@ -402,6 +505,13 @@ export class TownGame {
 
   /* ------------------------------------------------------ 相机 */
 
+  /**
+   * 按当前 godYaw 算俯瞰机位：绕原点的球坐标（水平半径 × cos/sin 仰角）。
+   *
+   * 朝向用 lookAt 的矩阵反推四元数，而不是手动算欧拉角 ——
+   * 手写欧拉在仰角接近 ±90° 时会出万向锁，虽然 0.58 rad 碰不到，
+   * 但哪天要改成俯视 90° 就得重写一遍。
+   */
   private godPose(): { pos: THREE.Vector3; quat: THREE.Quaternion } {
     const cp = Math.cos(GOD_PITCH)
     const pos = new THREE.Vector3(
@@ -414,6 +524,10 @@ export class TownGame {
     return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) }
   }
 
+  /**
+   * 起一段相机缓动。同一时刻只允许一段 —— 直接覆盖 this.transition，
+   * 旧的那段 onDone 就永远不会被调。所以调用前都要先查 `this.transition`。
+   */
   private startTransition(toP: THREE.Vector3, toQ: THREE.Quaternion, dur: number, onDone: () => void): void {
     this.transition = {
       t: 0,
@@ -426,6 +540,13 @@ export class TownGame {
     }
   }
 
+  /**
+   * 进俯瞰模式。
+   *
+   * 1.15 秒比退回第一人称的 0.95 长：从 1.25m 的眼高抬到 20 多米的高空，
+   * 位移大得多，同样的时长会觉得「嗖」一下飞上去。
+   * 进屋过程中（roomPending）不许切，否则黑场里相机被两套逻辑抢。
+   */
   enterGod(): void {
     if (this.mode === 'god' || this.inside || this.roomPending) return
     this.mode = 'god'
@@ -440,6 +561,10 @@ export class TownGame {
     })
   }
 
+  /**
+   * 退回第一人称：落到玩家最后站的位置，朝向也还原成他进俯瞰前的朝向
+   * （所以只是「回到刚才站的地方」，不会把人扔回出生点）。
+   */
   exitGod(): void {
     if (this.mode === 'fps') return
     this.mode = 'fps'
@@ -453,6 +578,7 @@ export class TownGame {
     })
   }
 
+  /** 外壳用来判断该显示哪套 UI（准星 / 建造面板） */
   getMode(): CameraMode {
     return this.mode
   }
@@ -481,6 +607,8 @@ export class TownGame {
 
     this.player.stop()
     this.cb.onRoomFade?.(true)
+    // 200ms 是黑场盖满的时间，跟外壳那层遮罩的 CSS 过渡时长对齐；
+    // 早一点做切换，玩家会看见屋壳瞬间消失
     this.roomUntil = performance.now() + 200
     this.roomPending = () => {
       room.shell.visible = false
@@ -506,6 +634,7 @@ export class TownGame {
     const room = this.inside
     this.player.stop()
     this.cb.onRoomFade?.(true)
+    // 同样等 200ms 黑场盖满：外壳要先显出来，才把室内藏掉
     this.roomUntil = performance.now() + 200
     this.roomPending = () => {
       room.group.visible = false
@@ -522,6 +651,7 @@ export class TownGame {
     }
   }
 
+  /** 现在是否在屋里（外壳据此切换 UI：街上才显示建造入口） */
   isInside(): boolean {
     return this.inside !== null
   }
@@ -573,6 +703,7 @@ export class TownGame {
     this.shelfState = shelves
     this.tableState = tables
     // 款式要先灌进去，再摆家具 —— 不然第一帧的书架 / 桌子用的是兜底款
+    // 顺序具体是：书架、桌子（房间要按款式重建那面墙）→ 家具 → 装饰 → 花坛 → 路灯
     this.syncShelves(shelves())
     this.syncTables(tables())
     this.syncFurni(furni())
@@ -589,6 +720,7 @@ export class TownGame {
    */
   syncFurni(map: Record<string, FurniId>): void {
     for (const [houseId, room] of this.world.rooms) {
+      // 槽位顺序来自设计表，六个房间都按同一套槽位摆，房间之间才对齐
       for (const slot of SLOT_ORDER) {
         const want = map[`${houseId}:${slot}`] ?? null
         const now = room.furni.get(slot) ?? null
@@ -681,6 +813,7 @@ export class TownGame {
 
   /* ------------------------------------------------------ 事件 */
 
+  /** 窗口尺寸变化：跟着画布走，比例用 Math.max(1, h) 兜住「高度为 0」的那一帧 */
   private resize = (): void => {
     const w = this.host.clientWidth || window.innerWidth
     const h = this.host.clientHeight || window.innerHeight
@@ -689,6 +822,10 @@ export class TownGame {
     this.camera.updateProjectionMatrix()
   }
 
+  /**
+   * 只收移动相关的键，其它键一概不进集合 ——
+   * 不然按空格进屋之后，空格会一直躺在 keys 里，Player 还得过滤一遍。
+   */
   private onKeyDown = (e: KeyboardEvent): void => {
     const k = e.key.toLowerCase()
     if (['w', 'a', 's', 'd', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
@@ -696,10 +833,12 @@ export class TownGame {
     }
   }
 
+  /** 抬起就删，不看白名单 —— 集合里没有的键删一次也没有副作用 */
   private onKeyUp = (e: KeyboardEvent): void => {
     this.keys.delete(e.key.toLowerCase())
   }
 
+  /** 指针锁定状态变了就同步给外壳（鼠标图标、提示文案要跟着换） */
   private onLockChange = (): void => {
     this.lockState = Boolean(document.pointerLockElement)
     this.cb.onLockChange?.(this.lockState)
@@ -711,6 +850,13 @@ export class TownGame {
     this.cb.onLockBlocked?.()
   }
 
+  /**
+   * 鼠标移动：第一人称转视角，俯瞰模式转轨道。
+   *
+   * 第一人称有两套来源，优先指针锁定，锁定被拒时退回「按住左键拖动」——
+   * 两者都走 applyLook，所以手感一致。这里还顺手补一次 lockState 同步：
+   * 有些浏览器（尤其 iframe 里）不派发 pointerlockchange，只能靠这里兜。
+   */
   private onMouseMove = (e: MouseEvent): void => {
     if (this.paused) return
     if (this.mode === 'fps') {
@@ -731,6 +877,13 @@ export class TownGame {
     }
   }
 
+  /**
+   * 按下：记起点、开拖动，第一人称下顺手申请指针锁定。
+   *
+   * requestPointerLock 在新版浏览器返回 Promise，老版返回 undefined，
+   * 所以两种都兼容 —— 返回 Promise 时要 catch，否则用户在 iframe 里
+   * 点一下会在控制台留一个未捕获的 rejection。
+   */
   private onPointerDown = (e: PointerEvent): void => {
     this.downAt = { x: e.clientX, y: e.clientY }
     this.dragMoved = 0
@@ -747,6 +900,12 @@ export class TownGame {
     }
   }
 
+  /**
+   * 抬起：只有「在俯瞰模式 + 没拖动」才算一次点选。
+   *
+   * 8px 的容差是给手抖留的 —— 拖轨道时松开鼠标是常态，
+   * 不设阈值的话每次拖完都会误选中脚下一块地。
+   */
   private onPointerUp = (e: PointerEvent): void => {
     this.dragging = false
     const wasGod = this.mode === 'god'
@@ -767,10 +926,18 @@ export class TownGame {
 
   /* ------------------------------------------------------ 主循环 */
 
+  /**
+   * 主循环。每帧顺序：动画（生长 / 缓动 / 黑场）→ 世界 → 输入与相机 → 高亮 → 渲染。
+   *
+   * 动画放在输入之前，是为了让 transition 在这一帧就先判掉：
+   * 过渡途中直接跳过玩家更新，相机插值不会被 writeCamera 抢走。
+   */
   private loop = (): void => {
     if (this.disposed) return
     this.raf = requestAnimationFrame(this.loop)
     const now = performance.now()
+    // dt 夹在 0.05 秒（20fps）以内：切标签页回来时 now 会跳好几十秒，
+    // 不夹住的话玩家一帧就穿到围墙外面去了
     const dt = this.lastTime === 0 ? 0.016 : Math.min(0.05, (now - this.lastTime) / 1000)
     this.lastTime = now
 
@@ -781,10 +948,15 @@ export class TownGame {
 
     if (!this.transition) {
       if (this.mode === 'fps') {
+        // 屋里用屋子的碰撞盒，街上用街上的 —— 两边不能混，
+        // 否则在屋里会被街上的房子挡住（房子的盒子正好压在房间位置上）
         const boxes = this.inside ? this.roomBoxes : this.obstacles
         if (!this.paused) this.player.update(dt, this.keys, boxes)
+        // 暂停时也写相机：物理不推进，但镜头仍按当前 position / eyeHeight 摆好，
+        // 恢复的那一帧不会从旧姿态跳一下
         this.player.writeCamera(this.camera)
         if (!this.paused) {
+          // 三个检测互不干扰，各管一类交互（地块 / 门 / 花池与装饰）
           this.detectNear()
           this.detectDoor()
           this.detectPicks()
@@ -800,6 +972,11 @@ export class TownGame {
     this.renderer.render(this.scene, this.camera)
   }
 
+  /**
+   * 推进相机缓动。t 用 dt/dur 累加（帧率无关），位置用线性插值、
+   * 朝向用四元数球面插值 —— 朝向必须 slerp，lerp 四元数在中段会变速，
+   * 转 180° 时看起来会「先快后慢」再「猛地一顿」。
+   */
   private updateTransition(dt: number): void {
     const tr = this.transition
     if (!tr) return
@@ -822,6 +999,12 @@ export class TownGame {
     step()
   }
 
+  /**
+   * 建造生长动画：0.85 秒从压扁弹到原尺寸。
+   *
+   * 倒序遍历再 splice —— 正序删元素会漏掉下一个。结束时强制写回 (1,1,1)：
+   * easeOutBack 的终值不是精确的 1（浮点误差），留着会让房子永远差一丁点。
+   */
   private updateGrowing(dt: number): void {
     if (this.growing.length === 0) return
     for (let i = this.growing.length - 1; i >= 0; i--) {
@@ -849,6 +1032,9 @@ export class TownGame {
     }
     const st = this.getState()
     let best: string | null = null
+    // 3.2m 是触发提示的距离上限；判距离时先减掉 2.4m（地块半宽 2.2 再加 0.2 的宽容），
+    // 等于「站到地块边缘 0.8m 以内」才算 —— 不减的话站在 4.4m 地块的正中央
+    // 距离就是 0，提示会一直亮着，人都不用走近
     let bestD = 3.2
     const px = this.player.position.x
     const pz = this.player.position.z
@@ -996,6 +1182,12 @@ export class TownGame {
 
   /* ------------------------------------------------------ 清理 */
 
+  /**
+   * 销毁：停循环、摘事件、释放 GPU 资源、把 canvas 从 DOM 上摘掉。
+   *
+   * 先把 disposed 置 true 再干别的 —— 所有异步 then 都靠它自检，
+   * 晚一步的话正在飞的加载回调会往已经 dispose 的 scene 里加对象。
+   */
   dispose(): void {
     this.disposed = true
     this.roomPending = null

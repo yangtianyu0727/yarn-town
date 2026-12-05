@@ -10,6 +10,16 @@
  *   2. 归一化到 def.height
  *   3. 底面对齐 y=0、水平居中
  *   4. 量出旋转后的占地半宽半深，给碰撞盒用
+ *
+ * `door: 'px' | 'nx'` 说的是**原始 GLB 里门开在哪根轴上**：`px` = 本地 +X，
+ * `nx` = 本地 -X。六栋房出自不同次生成，门的朝向不统一，只能一栋栋标。
+ * 注意它和 `rotY` 是两件事，先后顺序不能换：
+ *   先在 inner 上把门转到 +Z（door 决定 ±90°），
+ *   再在 outer group 上套 rotY（决定这栋房沿街摆的角度）。
+ * 如果反过来，rotY 会连「门朝哪」一起转走，碰撞盒的宽深也对不上。
+ *
+ * 量尺寸必须量两次：第一次量原始模型定缩放比，缩放后矩阵变了，
+ * 得再量一次才有真实的 min.y / center —— 只量一次的话底面会浮空。
  */
 import * as THREE from 'three'
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
@@ -23,6 +33,8 @@ import urlD from '@/assets/houses/house-d.glb?url'
 import urlE from '@/assets/houses/house-e.glb?url'
 import urlF from '@/assets/houses/house-f.glb?url'
 
+// 设计表里只存字母（a–f），真实的打包 URL 在这一层才对上号。
+// 这样 design.ts 不用 import 任何 .glb，纯数据表可以随便在测试里跑。
 const URLS: Record<HouseDef['file'], string> = {
   a: urlA,
   b: urlB,
@@ -43,6 +55,8 @@ export interface LoadedHouse {
   tris: number
 }
 
+// 单例缓存：整个应用只加载一次六栋房。
+// 重进小镇、切关卡都不会再走一遍解压 + 解析，切场景只花摆对象的钱。
 let pending: Promise<LoadedHouse[]> | null = null
 
 /**
@@ -54,10 +68,15 @@ let pending: Promise<LoadedHouse[]> | null = null
  */
 let maxAniso = 4
 
+/**
+ * 灌入各向异性等级。参数是显卡上限（renderer.capabilities.getMaxAnisotropy()），
+ * 下面夹到 1 是为了防某些驱动返回 0 或负数把过滤直接关掉。
+ */
 export function setMaxAnisotropy(n: number): void {
   maxAniso = Math.max(1, n)
 }
 
+/** 取六栋房（首次调用才真正加载，之后都拿同一份 Promise） */
 export function loadHouses(): Promise<LoadedHouse[]> {
   pending ??= buildAll()
   return pending
@@ -84,6 +103,12 @@ function dataUriToBuffer(url: string): ArrayBuffer {
   return bytes.buffer
 }
 
+/**
+ * 读一个 GLB：data: URI 走自己解码（绕开 CSP），普通 URL 交给 loader。
+ *
+ * 门（gate.ts）也复用这个函数 —— 它同样是内联进来的 GLB，
+ * 同样会遇到 fetch(data:) 被 CSP 拦掉的问题。
+ */
 export function readGltf(loader: GLTFLoader, url: string): Promise<GLTF> {
   if (!url.startsWith('data:')) return loader.loadAsync(url)
   return new Promise<GLTF>((resolve, reject) => {
@@ -99,6 +124,12 @@ export function readGltf(loader: GLTFLoader, url: string): Promise<GLTF> {
   })
 }
 
+/**
+ * 逐栋加载。一栋一个 try，不让单栋失败拖垮整批。
+ *
+ * 这里的 `await` 是串行的，不是并行 —— 六栋房同时解析会在低端机上卡住
+ * 主线程一秒多，串行反而让第一栋更快出现在画面上。
+ */
 async function buildAll(): Promise<LoadedHouse[]> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
@@ -115,6 +146,14 @@ async function buildAll(): Promise<LoadedHouse[]> {
   return out
 }
 
+/**
+ * 一栋房的完整处理链：转门向 → 缩到 def.height → 居中贴地 → 套 rotY → 量占地。
+ *
+ * 内层 inner 只管「门朝 +Z、底面在 y=0」这套本地坐标；
+ * 外层 group 才负责这栋房在世界里的位置角度（rotY）。分两层是为了
+ * 让 rotY 之后的包围盒能直接当碰撞盒用 —— 量出来的 halfX / halfZ
+ * 已经是世界轴方向的了。
+ */
 async function build(loader: GLTFLoader, def: HouseDef): Promise<LoadedHouse> {
   const gltf = await readGltf(loader, URLS[def.file])
 
@@ -126,14 +165,18 @@ async function build(loader: GLTFLoader, def: HouseDef): Promise<LoadedHouse> {
 
   const raw = new THREE.Box3().setFromObject(inner)
   const size = raw.getSize(new THREE.Vector3())
+  // 按高度归一：所有房子统一到设计表里那一档，人眼才有一致的尺度感
   const k = def.height / Math.max(0.001, size.y)
   inner.scale.setScalar(k)
   inner.updateMatrixWorld(true)
 
+  // 缩放过之后必须重新量：raw 是缩放前的盒子，拿它算贴地会浮空/陷地
   const scaled = new THREE.Box3().setFromObject(inner)
   const center = scaled.getCenter(new THREE.Vector3())
+  // 水平居中 + 底面贴 y=0。不抬 2cm，抬高放在外层 group 上统一做（见下）
   inner.position.set(-center.x, -scaled.min.y, -center.z)
 
+  // 顺手统计面数和网格数，开发模式下打日志，方便对比压缩前后的模型
   let tris = 0
   let meshes = 0
   inner.traverse((obj) => {
@@ -166,6 +209,7 @@ async function build(loader: GLTFLoader, def: HouseDef): Promise<LoadedHouse> {
   const group = new THREE.Group()
   group.name = `house-${def.id}`
   group.add(inner)
+  // rotY 只在这一层转 —— 内层已经把门摆到 +Z，这里才是「这栋房沿街朝哪」
   group.rotation.y = def.rotY
   // 抬高 2cm：模型自带一小片草地底盘，贴地会跟镇里的草地闪面
   group.position.y = 0.02
@@ -173,6 +217,8 @@ async function build(loader: GLTFLoader, def: HouseDef): Promise<LoadedHouse> {
 
   const box = new THREE.Box3().setFromObject(group)
   const boxSize = box.getSize(new THREE.Vector3())
+  // 这份尺寸已经是「套完 rotY 的世界尺寸」，所以 halfX / halfZ 可以直接当碰撞盒用，
+  // 调用方不用再按角度换算宽深（buildings 那边的 addObstacle 才需要换）
 
   if (import.meta.env.DEV) {
     console.info(
@@ -200,6 +246,10 @@ async function build(loader: GLTFLoader, def: HouseDef): Promise<LoadedHouse> {
  * 也不能让画面空着。真实模型加载成功时这段代码一次都不会跑到。
  */
 function fallbackHouse(def: HouseDef): LoadedHouse {
+  // 尺寸照真房的中位数取：3.9m 面宽刚好排下一扇门加两扇窗，
+  // 3.2m 进深跟镇上真房的碰撞盒深度接近，摆上去不会跟邻居穿模。
+  // 高度按 def.height 六四开 —— 六成墙体四成屋顶，跟 GLB 房的比例对得上，
+  // 所以兜底房和真房混在一起时，天际线不会突然塌下去。
   const W = 3.9 // 沿街面宽（模型本地 X）
   const D = 3.2 // 进深（模型本地 Z）
   const bodyH = def.height * 0.6
@@ -234,9 +284,11 @@ function fallbackHouse(def: HouseDef): LoadedHouse {
   const winMat = new THREE.MeshStandardMaterial({
     color: 0xf6e2b0,
     emissive: 0xf0c97a,
+    // 自发光 0.45：白天看只是暖黄色，但比墙体亮一档，读起来像「屋里有人」
     emissiveIntensity: 0.45,
     roughness: 0.7,
   })
+  // 门两边各一扇，间距 ±1.15m —— 3.9m 的面宽下这个位置不会顶到门框
   for (const sx of [-1, 1]) {
     const win = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.62, 0.1), winMat)
     win.position.set(sx * 1.15, bodyH * 0.62, D / 2 + 0.02)

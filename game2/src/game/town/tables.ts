@@ -72,6 +72,7 @@ export function setTableAnisotropy(n: number): void {
   maxAniso = Math.max(1, n)
 }
 
+/** 四款桌子逐个串行加载，理由同花坛：避免贴图同时解包占双倍峰值内存 */
 async function buildAll(): Promise<Map<TableStyle, TableModel>> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
@@ -82,6 +83,14 @@ async function buildAll(): Promise<Map<TableStyle, TableModel>> {
   return out
 }
 
+/**
+ * 解包一款桌子并归一化。
+ *
+ *   1. 按 `TABLE_YAW` 把正面转到 +Z，抽屉/格子朝屋子；
+ *   2. 按**高度**缩放（0.75m）—— 四张桌子摆一间屋桌面要齐平，
+ *      宽窄各随原比例，绝不能按宽度归一（会被拉成两米半的衣柜）；
+ *   3. 包围盒中心即轴心（左右对称），底面贴地。
+ */
 async function build(loader: GLTFLoader, style: TableStyle): Promise<TableModel> {
   const def = TABLES[style]
   const gltf = await readGltf(loader, URLS[style])

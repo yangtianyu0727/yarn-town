@@ -61,6 +61,7 @@ const STYLES: Record<HouseDef['file'], RoomStyle> = {
   f: { name: '深胡桃', floor: 0x6f4a3b, dado: 0x4f3229, wall: 0xf0e6dc, mat: 0x6b4a72 },
 }
 
+/** 按房子的风格取这套木色；六栋房各有一套，索引键就是文件名 */
 export function roomStyleOf(def: HouseDef): RoomStyle {
   return STYLES[def.file]
 }
@@ -158,6 +159,14 @@ const MAIN_GAP = 0.45
 const MAIN_WALL = ROOM.d / 2 - Math.abs(SLOT_ANCHOR.main.z)
 
 
+/**
+ * 递归释放一棵子树的几何与材质。
+ *
+ * 只对**一次性**的程序化对象安全：几何 / 材质是这棵树独占的。
+ * GLB 克隆（书架、桌子）的几何材质和模型库共享，绝不能走这里 ——
+ * 一 dispose，别处几十个还站着的实例会当场变白模。所以 placeFurni
+ * 换款时对 GLB 子节点要额外小心（见调用处）。
+ */
 function disposeTree(o: THREE.Object3D): void {
   o.traverse((n) => {
     if (n instanceof THREE.Mesh) {
@@ -171,6 +180,12 @@ function disposeTree(o: THREE.Object3D): void {
 
 /* ------------------------------------------------------------ 木地板 */
 
+/**
+ * 线性同余伪随机（LCG）。
+ *
+ * 用固定种子而不是 `Math.random`，是为了让每块木地板的花纹每次生成都一致 ——
+ * 不然同一间屋每次进出的板子深浅都变，像换了个地板。
+ */
 function lcg(seed: number): () => number {
   let s = seed >>> 0
   return () => {
@@ -249,6 +264,7 @@ function plankTexture(base: number): THREE.Texture {
 
 /* ------------------------------------------------------------ 小工具 */
 
+/** 一块长方体（宽高深 + 材质 + 位置），房间的墙、梁、家具底座都靠它拼 */
 function box(
   w: number,
   h: number,

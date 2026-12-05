@@ -23,6 +23,12 @@ export interface FurniPalette {
 /** 毛线色板，书脊、线球、地毯都用它，跟关卡里的线球同一套颜色 */
 const YARN = [0xdf7a6a, 0xe6b355, 0x82b06a, 0x6aa8d2, 0xc98bb8, 0xb98a6a]
 
+/**
+ * 线性同余伪随机（LCG）。
+ *
+ * 用固定种子让书脊的宽度/颜色、线球排布每次生成都一致 ——
+ * 同一件家具反复进出屋不该每次换一副长相。
+ */
 function lcg(seed: number): () => number {
   let s = seed >>> 0
   return () => {
@@ -39,6 +45,7 @@ interface MatOpts {
   side?: THREE.Side
 }
 
+/** 造材质：粗糙度、金属度、自发光、正反面都有默认值，调用处只传要改的几项 */
 function mat(color: number, o: MatOpts = {}): THREE.MeshStandardMaterial {
   return new THREE.MeshStandardMaterial({
     color,
@@ -50,6 +57,7 @@ function mat(color: number, o: MatOpts = {}): THREE.MeshStandardMaterial {
   })
 }
 
+/** 长方体：家具的板、腿、桌面全靠它拼，宽高深 + 颜色 + 位置 + 材质参数 */
 function box(
   w: number,
   h: number,
@@ -65,6 +73,10 @@ function box(
   return m
 }
 
+/**
+ * 圆柱 / 圆台：上下半径分开传，所以既能做直筒（腿、罐身），
+ * 也能做上大下小的锥台（灯罩、陶盆、筐身）。
+ */
 function cyl(
   rTop: number,
   rBottom: number,
@@ -81,12 +93,14 @@ function cyl(
   return m
 }
 
+/** 低面数二十面体球：线球、果实、灯泡都用它，比 UV 球省面、也更圆润随意 */
 function ball(r: number, color: number, x = 0, y = 0, z = 0, o: MatOpts = {}): THREE.Mesh {
   const m = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), mat(color, o))
   m.position.set(x, y, z)
   return m
 }
 
+/** 统一给整棵子树打开投影/接影，回传给调用方——家具最后一步都过它一遍 */
 function finish(g: THREE.Group): THREE.Group {
   g.traverse((o) => {
     if (o instanceof THREE.Mesh) {
@@ -155,6 +169,12 @@ function leg(h: number, t: number, color: number, x: number, z: number): THREE.M
   return box(t, h, t, color, x, h / 2, z)
 }
 
+/**
+ * 一把餐椅：座面 0.45m 高（标准坐高）、四条腿内收、靠背留空。
+ *
+ * 靠背用两根立柱 + 两条横档而不是整块板，是为了从背后看也有层次；
+ * 位置 `(x, z)` 和 `rotY` 由调用它的套装决定，椅子自身以落地中心为原点。
+ */
 function chair(p: FurniPalette, x: number, z: number, rotY: number): THREE.Group {
   const g = new THREE.Group()
   const seatH = 0.45
@@ -183,6 +203,12 @@ function chair(p: FurniPalette, x: number, z: number, rotY: number): THREE.Group
 
 /* ------------------------------------------------------------ 家具 */
 
+/**
+ * 方桌两椅：0.94m 见方、桌面 0.73m 高，桌上一只陶罐 + 两本叠书。
+ *
+ * 两把椅子分贴前后两侧、各自略偏一点角度（0.94π / 1.06π），
+ * 看着像刚有人起身，不是摆拍的两把一模一样对称椅。
+ */
 function tableSet(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   const top = 0.73
@@ -206,6 +232,7 @@ function tableSet(p: FurniPalette): THREE.Group {
   return finish(g)
 }
 
+/** 长桌两椅：1.62×0.82 的长条桌，桌上长盘托三颗果，两把椅子同侧并排 */
 function longSet(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   const top = 0.75
@@ -228,6 +255,11 @@ function longSet(p: FurniPalette): THREE.Group {
   return finish(g)
 }
 
+/**
+ * 三只圆凳：0.44m 高、三条腿（比四条更像手工木凳），凳面垫一圈毛线色。
+ *
+ * 三只不并排、按三角散开，中间留出走动的空当，像围着一张矮几闲坐。
+ */
 function stools(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   const spots: [number, number][] = [
@@ -247,6 +279,12 @@ function stools(p: FurniPalette): THREE.Group {
   return finish(g)
 }
 
+/**
+ * 程序化书架（1.58 宽 × 0.34 深 × 1.92 高），四层隔板、每层随机书脊。
+ *
+ * 这是 GLB 书架没下完时的**兜底**：尺寸刻意做得和 GLB 款接近，
+ * 等 `refreshShelf()` 换上真模型时位置不会跳。书脊宽窄/颜色由固定种子生成。
+ */
 function shelf(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   const w = 1.58
@@ -277,6 +315,7 @@ function shelf(p: FurniPalette): THREE.Group {
   return finish(g)
 }
 
+/** 双门矮柜（1.12 宽 × 0.42 深 × 1.56 高）：两扇门 + 门缝 + 金属把手，柜顶摆两只罐 */
 function cupboard(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   const w = 1.12
@@ -309,14 +348,22 @@ function cupboard(p: FurniPalette): THREE.Group {
   return finish(g)
 }
 
+/** 素色地毯：横竖交错、只差一点深浅的编织纹，靠纹理读「线织的」而非靠颜色 */
 function rugPlain(p: FurniPalette): THREE.Group {
   return makeRug(p, false)
 }
 
+/** 条纹地毯：在素毯的编织底上叠竖条，条色由屋里的布色兑亚麻底调出来 */
 function rugStripe(p: FurniPalette): THREE.Group {
   return makeRug(p, true)
 }
 
+/**
+ * 铺一张 2.5 × 1.8 的地毯：编织纹理面 + 稍大一圈的底板当包边 + 两端流苏。
+ *
+ * 包边**不画进贴图**：贴图会平铺，包边会被复制到毯子中间去，
+ * 所以交给一块略大的底板露出那一圈。流苏也是真几何（22 根短线头），不是贴图。
+ */
 function makeRug(p: FurniPalette, stripe: boolean): THREE.Group {
   const g = new THREE.Group()
   const w = 2.5
@@ -361,6 +408,11 @@ function makeRug(p: FurniPalette, stripe: boolean): THREE.Group {
   return finish(g)
 }
 
+/**
+ * 线球藤筐：上大下小的筐身 + 三圈深色藤条 + 露出半截的五颗毛线球，筐沿搭一根线头。
+ *
+ * 这是整间屋里最点题的一件 —— 跟关卡里缠的线球同一套色，把人拉回玩法。
+ */
 function basket(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   const h = 0.34
@@ -388,6 +440,12 @@ function basket(p: FurniPalette): THREE.Group {
   return finish(g)
 }
 
+/**
+ * 落地灯：配重底座 + 1.42m 灯杆 + 下开口锥台灯罩 + 一盏暖点光源。
+ *
+ * 灯罩和灯泡都带自发光，白天看也是「亮着的」；点光源范围只 5.2m，
+ * 只把屋角照亮，不外溢到整间屋。
+ */
 function floorLamp(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   // 配重底座
@@ -421,6 +479,12 @@ function floorLamp(p: FurniPalette): THREE.Group {
   return finish(g)
 }
 
+/**
+ * 盆栽：外翻盆沿的陶盆 + 七片扁叶 + 两朵毛线色小花。
+ *
+ * 叶子按 7 等分绕盆口散开、每片各自扭转，避免「一束一样角度的塑料草」；
+ * 花用线球色，跟屋里的毛线主题呼应。
+ */
 function planter(p: FurniPalette): THREE.Group {
   const g = new THREE.Group()
   // 陶盆（上大下小，盆沿外翻）
@@ -466,6 +530,11 @@ const BUILDERS: Record<FurniId, (p: FurniPalette) => THREE.Group> = {
   planter,
 }
 
+/**
+ * 家具总出口：按 id 找到对应的构建函数，造出来后统一打上 `furni-<id>` 名字。
+ *
+ * 名字是给调试和「按 id 找节点」用的（比如截图脚本、换款前的清理）。
+ */
 export function createFurni(id: FurniId, palette: FurniPalette): THREE.Group {
   const make = BUILDERS[id]
   const g = make(palette)

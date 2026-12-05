@@ -53,6 +53,12 @@ export function setFlowerAnisotropy(n: number): void {
   maxAniso = Math.max(1, n)
 }
 
+/**
+ * 四款花坛逐个串行加载。
+ *
+ * 不做 Promise.all 并发：一款一张贴图，四份同时解包会让显存峰值翻倍，
+ * 而加载本来只在开场几秒，串行的代价可以忽略；日志顺序也稳定，方便对账。
+ */
 async function buildAll(): Promise<Map<FlowerStyle, FlowerModel>> {
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
@@ -63,6 +69,14 @@ async function buildAll(): Promise<Map<FlowerStyle, FlowerModel>> {
   return out
 }
 
+/**
+ * 解包一款花坛并归一化。
+ *
+ * 三个动作按顺序做，顺序错了尺寸就全拧：
+ *   1. 先转正（长边到 X）—— 之后的包围盒才是「宽/深」正确的；
+ *   2. 再按**宽度**缩放（`def.width`）—— 长条花坛按高会横捅出去；
+ *   3. 最后居中贴地（`-c.x / -box.min.y / -c.z`），调用方只管 setPosition。
+ */
 async function build(loader: GLTFLoader, style: FlowerStyle): Promise<FlowerModel> {
   const def = FLOWERS[style]
   const gltf = await readGltf(loader, URLS[style])
