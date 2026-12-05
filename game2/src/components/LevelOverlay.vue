@@ -752,7 +752,7 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
     </div>
 
     <div class="trayWrap">
-      <div class="tray" :class="{ shake: shakeTray }">
+      <div class="tray" :class="{ shake: shakeTray, danger: trayLeft <= 2 }">
         <div
           v-for="(ball, i) in trayViews"
           :key="i"
@@ -1254,6 +1254,27 @@ const gemPreview = computed(() => gemsFor(levelNo.value, 3))
   box-shadow:
     inset 0 1px 3px rgba(120, 95, 60, 0.1),
     0 0 0 1px rgba(180, 152, 112, 0.26);
+}
+/* 只剩 2 格（含）以内：空格子自己会呼吸，不用低头看小字也知道快满了 */
+.tray.danger .slot:not(.filled) {
+  background: #fbeee1;
+  box-shadow:
+    inset 0 1px 3px rgba(120, 95, 60, 0.12),
+    0 0 0 1px rgba(192, 102, 63, 0.3);
+  animation: slotWarn 1.6s ease-in-out infinite;
+}
+@keyframes slotWarn {
+  0%,
+  100% {
+    box-shadow:
+      inset 0 1px 3px rgba(120, 95, 60, 0.12),
+      0 0 0 1px rgba(192, 102, 63, 0.24);
+  }
+  50% {
+    box-shadow:
+      inset 0 1px 3px rgba(120, 95, 60, 0.12),
+      0 0 0 2px rgba(192, 102, 63, 0.55);
+  }
 }
 .trayHint {
   margin-top: 3px;
