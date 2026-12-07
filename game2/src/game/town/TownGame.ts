@@ -25,7 +25,8 @@ import { setLampAnisotropy } from './lamps'
 import { setShelfAnisotropy } from './shelves'
 import { setTableAnisotropy } from './tables'
 import { Player, type AABB } from './player'
-import type { BuiltRoom } from './rooms'
+import { Avatar } from './avatar'
+import { ROOM, type BuiltRoom } from './rooms'
 import { TownWorld } from './world'
 import {
   GATE,
@@ -43,8 +44,13 @@ import {
   type TableStyle,
 } from '../design'
 
-/** 相机模式：第一人称逛街 / 俯瞰建造 */
-export type CameraMode = 'fps' | 'god'
+/**
+ * 相机模式：第三人称逛街 / 第一人称逛街 / 俯瞰建造
+ *
+ * 地面视角有两种，玩家按 V 随时切；俯瞰是临时状态，进出都走缓动。
+ * 三种模式共用同一套玩家物理 —— 换的只是「相机挂在哪」。
+ */
+export type CameraMode = 'tps' | 'fps' | 'god'
 
 /**
  * 内核需要的存档快照：哪些地块建了什么、当前这一关开放哪些地块。
@@ -125,6 +131,44 @@ const GOD_TARGET = new THREE.Vector3(0, 0, -1.5)
 /** lookAt 的上方向：俯瞰机位永远以 +Y 为上，提出来避免每帧 new */
 const UP_Y = new THREE.Vector3(0, 1, 0)
 
+/**
+ * 第三人称的三个数值。
+ *
+ * 距离 2.6m 是被村道宽度倒推出来的：路 3.0m 宽，站在中线时相机刚好还在
+ * 路面上；再远一档，只要转身面向房子，相机就会被墙推近，镜头开始一缩一放。
+ * 俯角 10°（-0.175）让角色落在画面下三分之一，前方两三米的路和门都看得见。
+ *
+ * 室内是另一套：房间只有 5.2 × 4.4m、还有天花板，跟随后拉必穿墙，
+ * 所以机位钉死在屋内一角的上方，只转头看向角色。
+ */
+const TPS_DIST = 2.6
+const TPS_PITCH = -0.175
+/** 第三人称的俯仰范围：俯 29° 到仰 18°，再大就不像在逛街了 */
+const TPS_PITCH_MIN = -0.5
+const TPS_PITCH_MAX = 0.32
+/** 第一人称的俯仰范围：留 8° 不让视线彻底垂直 */
+const FPS_PITCH_MIN = -Math.PI / 2 + 0.14
+const FPS_PITCH_MAX = Math.PI / 2 - 0.14
+/**
+ * 室内固定机位（房间本地坐标：中心为原点，门在 +Z）。
+ *
+ * 放在**门上方、正对后墙**（2.32m 高，天花板 2.72m）：左右对称，后墙的主
+ * 家具位和两侧墙的书架位都在画里，整间屋子的四个位一次看全。
+ *
+ * 试过三种位置：贴门内侧正上方（俯看一片地板、还漏出门外草地）、
+ * 门的左前角（侧墙贴脸占掉四分之一画面）—— 正对后墙才是唯一不偏的。
+ */
+const ROOM_CAM = new THREE.Vector3(0, 2.32, 1.88)
+/**
+ * 室内注视点：**固定的房间中心偏后**，不跟角色。
+ *
+ * 这是固定机位该有的样子 —— 跟角色转头的话，一进屋角色就站在门边，
+ * 镜头立刻转向门墙：画面一半是墙、一半是地板，屋子反而看不见了。
+ * 钉在房间中心偏后（0.5m 高、略靠后墙），整间屋子和四个家具位永远在画里，
+ * 角色走到哪就出现在哪一格里。
+ */
+const ROOM_LOOK = new THREE.Vector3(0, 0.5, -0.55)
+
 /** 标准缓入缓出（三次），进出俯瞰模式用 —— 两头慢、中间快，看着不突兀 */
 function easeInOut(t: number): number {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2
@@ -150,6 +194,15 @@ export class TownGame {
   private readonly camera: THREE.PerspectiveCamera
   private readonly world: TownWorld
   private readonly player = new Player()
+  /**
+   * 玩家角色。第一人称时整只藏起来（相机就在它脑袋里），
+   * 第三人称和俯瞰时站在地上 —— 俯瞰能看到一个小人在院子里，画面更有生气。
+   */
+  private readonly avatar = new Avatar()
+  /** 地面视角：第三人称还是第一人称。玩家按 V 切，退出俯瞰时回到这里 */
+  private view: 'tps' | 'fps' = 'tps'
+  /** 室内固定机位的世界坐标：进屋时算一次（房间本身不会动） */
+  private readonly roomCamPos = new THREE.Vector3()
   /** 当前按住的键（小写）。只收 WASD / 方向键 / shift，其它一概不记 */
   private readonly keys = new Set<string>()
   /** 俯瞰模式下点选地块用的射线 */
@@ -157,6 +210,11 @@ export class TownGame {
   private lastTime = 0
   /** 俯瞰机位复用的一块矩阵：godPose 每帧都要算朝向，不新建 */
   private readonly godMat = new THREE.Matrix4()
+  /** 室内固定机位复用的矩阵与注视点：每帧只转头，同样不新建 */
+  private readonly roomMat = new THREE.Matrix4()
+  /** 室内机位的固定朝向（进屋时算一次） */
+  private readonly roomQuat = new THREE.Quaternion()
+  private readonly roomLook = new THREE.Vector3()
 
   /**
    * 阴影贴图默认冻结（构造里关掉了 autoUpdate）。
@@ -174,7 +232,7 @@ export class TownGame {
   /** 正在播放生长动画的对象，t 从 0 走到 1 就出队 */
   private growing: { obj: THREE.Object3D; t: number }[] = []
   private transition: Transition | null = null
-  private mode: CameraMode = 'fps'
+  private mode: CameraMode = 'tps'
   private nearPlot: string | null = null
   private nearDoor: string | null = null
   /** 门口那扇门还差几关（0 = 能进）。跟着 nearDoor 一起更新 */
@@ -263,11 +321,17 @@ export class TownGame {
     this.renderer.domElement.style.height = '100%'
     host.appendChild(this.renderer.domElement)
 
-    // FOV 58°：第一人称比常见的 70 窄一截，透视变形小、房子不容易「倒」；
-    // near 0.1 够用（玩家不会把脸贴到墙上，碰撞半径 0.42 挡着），
-    // far 500 把远处天空盒也包进来
+    // FOV 58°：第三人称和第一人称共用一档。视角比常见的 70 窄一截，
+    // 透视变形小、房子不容易「倒」；near 0.1 够用（碰撞半径 0.42 挡着，
+    // 第三人称最近也就 0.9m），far 500 把远处天空盒也包进来
     this.camera = new THREE.PerspectiveCamera(58, 1, 0.1, 500)
-    this.camera.position.set(this.player.position.x, this.player.eyeHeight, this.player.position.z)
+    // 一进场就是第三人称。先把俯角设成默认值再摆相机 ——
+    // 不这么做的话第一帧会从人眼高度「跳」到角色身后
+    this.player.pitch = TPS_PITCH
+    this.scene.add(this.avatar.group)
+    this.avatar.group.position.copy(this.player.position)
+    this.avatar.group.rotation.y = this.player.facing
+    this.player.writeThirdPersonCamera(this.camera, TPS_DIST, this.obstacles, 0)
 
     // 房子是 1024 贴图，斜着看必须靠各向异性才不糊；等级按显卡能力给
     const aniso = this.renderer.capabilities.getMaxAnisotropy()
@@ -321,10 +385,14 @@ export class TownGame {
   readonly worldReady: Promise<void>
 
   /** 仅开发用：把玩家（也就是相机）挪到指定位置并转向 */
-  debugPose(x: number, z: number, yaw: number, pitch = -0.05): void {
+  debugPose(x: number, z: number, yaw: number, pitch = TPS_PITCH): void {
     this.player.position.set(x, 0, z)
     this.player.yaw = yaw
     this.player.pitch = pitch
+    // 角色背对相机站好 —— 验收截图要跟玩的时候一个构图
+    this.player.facing = yaw
+    this.player.resetCameraDist()
+    this.avatar.setFade(1)
   }
 
   /* ------------------------------------------------------ 初始化 */
@@ -442,9 +510,9 @@ export class TownGame {
     })
   }
 
-  /** 进门右手边的纺车，撞得住 */
+  /** 进门右手边的纺车，撞得住。纺车比相机高，镜头也该让路 */
   private addWheelObstacle(): void {
-    this.obstacles.push({ minX: 3.5, maxX: 6.5, minZ: 13.8, maxZ: 16.2 })
+    this.obstacles.push({ minX: 3.5, maxX: 6.5, minZ: 13.8, maxZ: 16.2, h: 1.7 })
   }
 
   /**
@@ -531,11 +599,11 @@ export class TownGame {
     const t = 0.32
     const gate = GATE.halfWidth + 0.5
     this.obstacles.push(
-      { minX: -hx - t, maxX: hx + t, minZ: -hz - t, maxZ: -hz + t },
-      { minX: -hx - t, maxX: -hx + t, minZ: -hz - t, maxZ: hz + t },
-      { minX: hx - t, maxX: hx + t, minZ: -hz - t, maxZ: hz + t },
-      { minX: -hx - t, maxX: -gate, minZ: hz - t, maxZ: hz + t },
-      { minX: gate, maxX: hx + t, minZ: hz - t, maxZ: hz + t },
+      { minX: -hx - t, maxX: hx + t, minZ: -hz - t, maxZ: -hz + t, h: 1.15 },
+      { minX: -hx - t, maxX: -hx + t, minZ: -hz - t, maxZ: hz + t, h: 1.15 },
+      { minX: hx - t, maxX: hx + t, minZ: -hz - t, maxZ: hz + t, h: 1.15 },
+      { minX: -hx - t, maxX: -gate, minZ: hz - t, maxZ: hz + t, h: 1.15 },
+      { minX: gate, maxX: hx + t, minZ: hz - t, maxZ: hz + t, h: 1.15 },
     )
   }
 
@@ -567,15 +635,56 @@ export class TownGame {
   }
 
   /**
+   * 室内固定机位：位置与朝向都在进屋时算好，每帧只把数值抄进相机。
+   *
+   * 小屋 5.2 × 4.4m、还有天花板，第三人称跟随后拉一定会穿墙。位置钉在
+   * 门的对角上方、朝向钉在房间中心 —— 整间屋子和四个家具位永远在画里，
+   * 角色走到哪就出现在哪，相机本身一动不动。
+   *
+   * 因为全是常量，进屋时算一次四元数就够了，每帧零计算。
+   */
+  private writeRoomCamera(): void {
+    this.camera.position.copy(this.roomCamPos)
+    this.camera.quaternion.copy(this.roomQuat)
+  }
+
+  /**
+   * 角色每帧跟随：位置、朝向、步行动画。
+   *
+   * 第一人称藏掉（相机就在它脑袋里）；屋里要显示（固定机位正看着它）；
+   * 俯瞰也显示 —— 院子里有个小人站着，比一圈空模型有生气。
+   */
+  private updateAvatar(dt: number): void {
+    const a = this.avatar
+    a.setHidden(this.mode === 'fps')
+    if (this.mode !== 'fps') {
+      a.group.position.set(
+        this.player.position.x,
+        this.inside ? ROOM.floorY : 0,
+        this.player.position.z,
+      )
+      a.group.rotation.y = this.player.facing
+    }
+    a.update(dt, this.player.speed01)
+  }
+
+  /**
    * 起一段相机缓动。同一时刻只允许一段 —— 直接覆盖 this.transition，
    * 旧的那段 onDone 就永远不会被调。所以调用前都要先查 `this.transition`。
    */
-  private startTransition(toP: THREE.Vector3, toQ: THREE.Quaternion, dur: number, onDone: () => void): void {
+  private startTransition(
+    toP: THREE.Vector3,
+    toQ: THREE.Quaternion,
+    dur: number,
+    onDone: () => void,
+    fromP: THREE.Vector3 = this.camera.position.clone(),
+    fromQ: THREE.Quaternion = this.camera.quaternion.clone(),
+  ): void {
     this.transition = {
       t: 0,
       dur,
-      fromP: this.camera.position.clone(),
-      fromQ: this.camera.quaternion.clone(),
+      fromP,
+      fromQ,
       toP,
       toQ,
       onDone,
@@ -585,7 +694,7 @@ export class TownGame {
   /**
    * 进俯瞰模式。
    *
-   * 1.15 秒比退回第一人称的 0.95 长：从 1.25m 的眼高抬到 20 多米的高空，
+   * 1.15 秒比退回地面的 0.95 长：从角色身后 2.6m 抬到 20 多米的高空，
    * 位移大得多，同样的时长会觉得「嗖」一下飞上去。
    * 进屋过程中（roomPending）不许切，否则黑场里相机被两套逻辑抢。
    */
@@ -607,20 +716,54 @@ export class TownGame {
   }
 
   /**
-   * 退回第一人称：落到玩家最后站的位置，朝向也还原成他进俯瞰前的朝向
+   * 退回地面：落到玩家最后站的位置，朝向还原成进俯瞰前的朝向
    * （所以只是「回到刚才站的地方」，不会把人扔回出生点）。
+   *
+   * 回第三人称时终点不是人眼，而是角色身后 2.6m —— 所以要先按第三人称
+   * 算一遍目标姿态再插值，否则镜头会从高空直接砸到角色脸上再弹到背后。
+   * 算目标会把相机临时改掉，所以起点的副本必须在算之前就冻结。
    */
   exitGod(): void {
-    if (this.mode === 'fps') return
-    this.mode = 'fps'
+    if (this.mode !== 'god') return
+    this.mode = this.view
     this.dragging = false
     this.cb.onSelectPlot?.(null)
-    const p = new THREE.Vector3(this.player.position.x, this.player.eyeHeight, this.player.position.z)
-    const e = new THREE.Euler(this.player.pitch, this.player.yaw, 0, 'YXZ')
-    const q = new THREE.Quaternion().setFromEuler(e)
+    const fromP = this.camera.position.clone()
+    const fromQ = this.camera.quaternion.clone()
+    let p: THREE.Vector3
+    let q: THREE.Quaternion
+    if (this.mode === 'tps') {
+      this.player.writeThirdPersonCamera(this.camera, TPS_DIST, this.obstacles, 0)
+      p = this.camera.position.clone()
+      q = this.camera.quaternion.clone()
+      this.avatar.setFade(1)
+    } else {
+      p = new THREE.Vector3(this.player.position.x, this.player.eyeHeight, this.player.position.z)
+      const e = new THREE.Euler(this.player.pitch, this.player.yaw, 0, 'YXZ')
+      q = new THREE.Quaternion().setFromEuler(e)
+    }
     this.startTransition(p, q, 0.95, () => {
-      this.cb.onModeChange?.('fps')
-    })
+      this.cb.onModeChange?.(this.view)
+    }, fromP, fromQ)
+  }
+
+  /**
+   * 切换地面视角（第三人称 / 第一人称）。外壳把它绑在 V 键上。
+   *
+   * 俯瞰和屋里都不切：俯瞰是临时状态，屋里机位是钉死的，
+   * 在这两种情况下换视角只会让相机动一下又回去。
+   */
+  toggleView(): void {
+    if (this.mode === 'god' || this.inside || this.roomPending || this.transition) return
+    this.view = this.view === 'tps' ? 'fps' : 'tps'
+    this.mode = this.view
+    // 第三人称的俯仰范围是给「相机绕人」用的，切回第一人称时可能已经在
+    // 别扭的角度（比如相机在脚底下）；把俯角拉回一个中性值
+    this.player.pitch = this.view === 'tps' ? TPS_PITCH : -0.05
+    this.player.facing = this.player.yaw
+    this.player.resetCameraDist()
+    this.avatar.setFade(1)
+    this.cb.onModeChange?.(this.mode)
   }
 
   /** 外壳用来判断该显示哪套 UI（准星 / 建造面板） */
@@ -638,7 +781,7 @@ export class TownGame {
    * 玩家看到的就是「推门、屋里一暗、再亮起来就进来了」。
    */
   enterRoom(houseId: string): void {
-    if (this.inside || this.mode !== 'fps' || this.transition || this.roomPending) return
+    if (this.inside || this.mode === 'god' || this.transition || this.roomPending) return
     const room = this.world.rooms.get(houseId)
     if (!room) return
 
@@ -663,8 +806,18 @@ export class TownGame {
       this.hemi.intensity = HEMI_IN
       this.player.position.set(room.inside.x, 0, room.inside.z)
       this.player.yaw = room.inside.yaw
-      // 进屋第一眼要看见地板，但眼高 1.42 下 -0.14 会像在低头找东西
+      this.player.facing = room.inside.yaw
+      // 屋里走的是固定机位，pitch 这时没用；留着给出门回街上用
       this.player.pitch = -0.1
+      this.player.resetCameraDist()
+      this.avatar.setFade(1)
+      // 固定机位的世界坐标与朝向：房间本地坐标换算过来。
+      // 房间不缩放也不移动，进屋算一次就够 —— 每帧再算一遍纯属浪费
+      room.group.updateMatrixWorld(true)
+      this.roomCamPos.copy(ROOM_CAM).applyMatrix4(room.group.matrixWorld)
+      this.roomLook.copy(ROOM_LOOK).applyMatrix4(room.group.matrixWorld)
+      this.roomMat.lookAt(this.roomCamPos, this.roomLook, UP_Y)
+      this.roomQuat.setFromRotationMatrix(this.roomMat)
       this.nearDoor = null
       this.nearNeed = 0
       this.cb.onNearDoor?.(null, null, 0)
@@ -691,7 +844,11 @@ export class TownGame {
       this.hemi.intensity = HEMI_OUT
       this.player.position.set(room.outside.x, 0, room.outside.z)
       this.player.yaw = room.outside.yaw
-      this.player.pitch = -0.02
+      this.player.facing = room.outside.yaw
+      // 出门回街上：默认俯角，不然从固定机位出来会仰着天走路
+      this.player.pitch = TPS_PITCH
+      this.player.resetCameraDist()
+      this.avatar.setFade(1)
       this.cb.onRoomChange?.(null)
       this.cb.onRoomFade?.(false)
       this.shadowDirty = true
@@ -900,29 +1057,38 @@ export class TownGame {
   }
 
   /**
-   * 鼠标移动：第一人称转视角，俯瞰模式转轨道。
+   * 鼠标移动：地面视角转相机，俯瞰模式转轨道。
    *
-   * 第一人称有两套来源，优先指针锁定，锁定被拒时退回「按住左键拖动」——
-   * 两者都走 applyLook，所以手感一致。这里还顺手补一次 lockState 同步：
+   * 地面视角有两套来源，优先指针锁定，锁定被拒时退回「按住左键拖动」——
+   * 两者都走 applyLook，所以手感一致。指针锁定的状态变化顺手在这里补同步：
    * 有些浏览器（尤其 iframe 里）不派发 pointerlockchange，只能靠这里兜。
+   *
+   * 屋里不转：室内是固定机位，相机被钉在墙角，转鼠标没有可转的东西。
    */
   private onMouseMove = (e: MouseEvent): void => {
     if (this.paused) return
-    if (this.mode === 'fps') {
-      // 指针锁定优先；锁定不可用时，按住鼠标左键拖动同样能转视角
-      const locked = Boolean(document.pointerLockElement)
-      if (locked || this.dragging) {
-        this.player.applyLook(e.movementX, e.movementY)
-        if (locked !== this.lockState) {
-          this.lockState = locked
-          this.cb.onLockChange?.(locked)
-        }
+    if (this.mode === 'god') {
+      if (this.dragging) {
+        this.godYaw -= e.movementX * 0.005
+        this.dragMoved += Math.abs(e.movementX) + Math.abs(e.movementY)
       }
       return
     }
-    if (this.dragging) {
-      this.godYaw -= e.movementX * 0.005
-      this.dragMoved += Math.abs(e.movementX) + Math.abs(e.movementY)
+    if (this.inside) return
+    const locked = Boolean(document.pointerLockElement)
+    if (locked || this.dragging) {
+      // 两套视角的俯仰范围不同：第三人称不能抬到头顶也不能压成地图
+      const tps = this.mode === 'tps'
+      this.player.applyLook(
+        e.movementX,
+        e.movementY,
+        tps ? TPS_PITCH_MIN : FPS_PITCH_MIN,
+        tps ? TPS_PITCH_MAX : FPS_PITCH_MAX,
+      )
+      if (locked !== this.lockState) {
+        this.lockState = locked
+        this.cb.onLockChange?.(locked)
+      }
     }
   }
 
@@ -937,7 +1103,9 @@ export class TownGame {
     this.downAt = { x: e.clientX, y: e.clientY }
     this.dragMoved = 0
     this.dragging = true
-    if (this.mode === 'fps' && !document.pointerLockElement && !this.lockBlocked) {
+    // 第三人称同样要锁指针（转相机靠它），但屋里是固定机位、俯瞰要拖轨道，
+    // 这两种情况都不申请
+    if (this.mode !== 'god' && !this.inside && !document.pointerLockElement && !this.lockBlocked) {
       try {
         const p = this.renderer.domElement.requestPointerLock() as unknown as
           | Promise<void>
@@ -979,7 +1147,7 @@ export class TownGame {
    * 主循环。每帧顺序：动画（生长 / 缓动 / 黑场）→ 世界 → 输入与相机 → 高亮 → 渲染。
    *
    * 动画放在输入之前，是为了让 transition 在这一帧就先判掉：
-   * 过渡途中直接跳过玩家更新，相机插值不会被 writeCamera 抢走。
+   * 过渡途中直接跳过玩家更新，相机插值不会被每帧的视角写入抢走。
    */
   private loop = (): void => {
     if (this.disposed) return
@@ -996,25 +1164,38 @@ export class TownGame {
     this.world.update(dt)
 
     if (!this.transition) {
-      if (this.mode === 'fps') {
+      if (this.mode === 'god') {
+        // 直接写进相机，不新建向量：俯瞰模式下这条每帧都跑
+        this.godPose(this.camera.position, this.camera.quaternion)
+      } else {
         // 屋里用屋子的碰撞盒，街上用街上的 —— 两边不能混，
         // 否则在屋里会被街上的房子挡住（房子的盒子正好压在房间位置上）
         const boxes = this.inside ? this.roomBoxes : this.obstacles
         if (!this.paused) this.player.update(dt, this.keys, boxes)
-        // 暂停时也写相机：物理不推进，但镜头仍按当前 position / eyeHeight 摆好，
+        // 暂停时也写相机：物理不推进，但镜头仍按当前状态摆好，
         // 恢复的那一帧不会从旧姿态跳一下
-        this.player.writeCamera(this.camera)
+        if (this.inside) {
+          this.writeRoomCamera()
+        } else if (this.mode === 'tps') {
+          const d = this.player.writeThirdPersonCamera(this.camera, TPS_DIST, this.obstacles, dt)
+          // 相机被墙压到 1.7m 以内时把角色淡掉：后脑勺糊满屏幕比看不见更难受。
+          // 1.7 → 1.15 是 0.55m 的过渡带（比 0.3 更缓），玩家能感觉到「角色在让开」，
+          // 而不是啪一下消失。到最后完全隐掉：半透明的身体糊在画面正中，
+          // 后面围栏的影子透过来，比干脆看不见还怪
+          this.avatar.setFade((d - 1.15) / 0.55)
+        } else {
+          this.player.writeFirstPersonCamera(this.camera)
+        }
         if (!this.paused) {
           // 三个检测互不干扰，各管一类交互（地块 / 门 / 花池与装饰）
           this.detectNear()
           this.detectDoor()
           this.detectPicks()
         }
-      } else {
-        // 直接写进相机，不新建向量：俯瞰模式下这条每帧都跑
-        this.godPose(this.camera.position, this.camera.quaternion)
       }
     }
+
+    this.updateAvatar(dt)
 
     this.world.setHighlight(this.nearPlot, this.getState().activeIds)
     // 阴影只在有变化的那一帧重画。三路来源：本类自己改过场景（建房 / 家具）、
@@ -1119,7 +1300,7 @@ export class TownGame {
    * 只按距离算的话，贴着房子背面走也会跳出「进屋」提示。
    */
   private detectDoor(): void {
-    const idle = this.mode !== 'fps' || this.inside !== null || this.roomPending !== null
+    const idle = this.mode === 'god' || this.inside !== null || this.roomPending !== null
     if (idle) {
       if (this.nearDoor !== null) {
         this.nearDoor = null
@@ -1174,7 +1355,7 @@ export class TownGame {
    * 判得太近反而站定了提示不出来。
    */
   private detectPicks(): void {
-    const idle = this.mode !== 'fps' || this.inside !== null || this.roomPending !== null
+    const idle = this.mode === 'god' || this.inside !== null || this.roomPending !== null
     if (idle) {
       if (this.nearDecor !== null) {
         this.nearDecor = null

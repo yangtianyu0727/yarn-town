@@ -58,7 +58,7 @@ import LevelOverlay from '@/components/LevelOverlay.vue'
 const store = useGame()
 const host = ref<HTMLDivElement | null>(null)
 
-const mode = ref<CameraMode>('fps')
+const mode = ref<CameraMode>('tps')
 const nearPlot = ref<string | null>(null)
 /** 站在哪扇门口。need > 0 = 这扇门还锁着（还差几关） */
 const nearDoor = ref<{ id: string; name: string; need: number } | null>(null)
@@ -237,10 +237,10 @@ onMounted(() => {
       onRoomFade: (on) => {
         veilOn.value = on
       },
-      // 切回第一人称时清掉上帝视角选中的地块，商店抽屉跟着一起卸载
+      // 离开俯瞰时清掉选中的地块，商店抽屉跟着一起卸载
       onModeChange: (m) => {
         mode.value = m
-        if (m === 'fps') selected.value = null
+        if (m !== 'god') selected.value = null
       },
       onSelectPlot: (id) => {
         selected.value = id
@@ -405,7 +405,7 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   // E 按站位分流。顺序有意义：先判空地、再判成品，两路状态都在时优先「新建」。
   // 只有第一人称且没在闯关时，E 才归街道用
-  if (k === 'e' && !inLevel.value && game?.getMode() === 'fps') {
+  if (k === 'e' && !inLevel.value && game && game.getMode() !== 'god') {
     // 屋里：E 打开布置面板
     if (inside.value) {
       if (roomShop.value) {
@@ -432,6 +432,12 @@ function onKeyDown(e: KeyboardEvent): void {
       selected.value = nearPlot.value
       game.enterGod()
     }
+    return
+  }
+  // V：地面视角切换（第三人称 ↔ 第一人称）。俯瞰和屋里不响应，
+  // 那两种情况下相机是钉死的，切了只会动一下又回去
+  if (k === 'v' && !inLevel.value && !roomShop.value && !decorPick.value) {
+    game?.toggleView()
     return
   }
   // Tab 去闯关。先拦掉浏览器默认的焦点跳转，再交给 openLevel 处理指针锁和暂停
@@ -662,15 +668,15 @@ function pickStyle(style: PickStyle): void {
 
     <!-- 鼠标还没锁时的引导。lockBlocked 表示浏览器拒绝了锁定（常见于刚按过 Esc），
          这时改说「按住左键拖动」；两种文案都带上 WASD，先把最基本的操作教会 -->
-    <div v-if="mode === 'fps' && !locked && !inLevel" class="clickHint">
-      <template v-if="lockBlocked">按住鼠标左键拖动看四周 · WASD 走动</template>
+    <div v-if="mode !== 'god' && !locked && !inLevel" class="clickHint">
+      <template v-if="lockBlocked">拖动鼠标绕人转 · WASD 走动</template>
       <template v-else>点一下画面锁定鼠标 · WASD 走动</template>
     </div>
 
     <!-- 屏幕下方的按键提示栈。任一时刻只该亮一条：E 的四种用途（空地 / 成品 /
          地块 / 门口）和屋里的两条互斥，靠各自的 v-if 条件保证不重叠。
          面板或闯关浮层一开，整栈让位 -->
-    <div v-if="mode === 'fps' && !inLevel && !roomShop && !decorPick" class="hintStack">
+    <div v-if="mode !== 'god' && !inLevel && !roomShop && !decorPick" class="hintStack">
       <!-- 空地：花坛位和路灯位共用一条提示，只有价格和动词不同。
            用途由 nearDecorSpot.use 决定，站到哪块地文案就换哪套 -->
       <div v-if="nearDecor && !inside" class="eHint">
@@ -736,10 +742,12 @@ function pickStyle(style: PickStyle): void {
     <!-- 什么都不挨着时的兜底提示，三条最基础的玩法说明。
          条件特意写得很长（六个 near* 全空 + 没进屋 + 没闯关 + 鼠标已锁），
          保证它只在真正无事可做时出现，不跟上下文提示打架 -->
-    <div v-if="mode === 'fps' && !nearPlot && !nearDoor && !nearDecor && !nearItem && !inside && !inLevel && locked" class="softHint">
+    <div v-if="mode !== 'god' && !nearPlot && !nearDoor && !nearDecor && !nearItem && !inside && !inLevel && locked" class="softHint">
       <span>金色光斑那儿就是该开工的地</span>
       <span class="sep">·</span>
       <span>空地按 E 种花坛 / 立路灯，摆好的按 E 换款</span>
+      <span class="sep">·</span>
+      <span>V 切第一人称看细节</span>
       <span class="sep">·</span>
       <span>通关 {{ FIRST_UNLOCK }} 关就能进屋</span>
     </div>

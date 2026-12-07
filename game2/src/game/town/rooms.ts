@@ -600,7 +600,9 @@ export function buildRoom(
   ]
 
   const doorLocal = toWorld(0, d / 2)
-  const inLocal = toWorld(0, d / 2 - 1.1)
+  // 进屋落点：门内 1.9m，接近房间正中。原来站在门内 1.1m（刚跨进门），
+  // 第三人称的固定机位挂着门墙看进去，角色正好在镜头脚下 —— 挪到中间才有构图
+  const inLocal = toWorld(0, d / 2 - 1.9)
   const outLocal = toWorld(0, d / 2 + 1.8)
 
   const furni = new Map<FurniSlot, FurniId>()
