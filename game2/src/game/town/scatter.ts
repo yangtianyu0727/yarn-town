@@ -13,21 +13,13 @@
  * 整个植被层只花个位数 draw call。
  */
 import * as THREE from 'three'
+import { lcg as makeRng } from './rng'
 import { HOUSES, LANE_WIDTH, PLOTS, TOWN } from '../design'
 import { grassBladeTexture } from './textures'
 import { yarnify, YARN_GROUND, YARN_PROP } from './yarn'
 
-/** 线性同余随机，固定种子 */
 // 种子写死在各个 build 函数里：同一个种子永久对应同一片草地，
 // 这样截图前后能对比，调布局时也能确定「变化是我改的还是随机抖的」。
-function makeRng(seed: number): () => number {
-  let s = seed >>> 0
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
-    return s / 4294967296
-  }
-}
-
 const HALF_X = TOWN.halfX
 const HALF_Z = TOWN.halfZ
 /** 镇子是窄长条，散布范围按椭圆拉长，别让草坪只在中间一圈 */
