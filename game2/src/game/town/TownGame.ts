@@ -158,6 +158,17 @@ export class TownGame {
   /** 俯瞰机位复用的一块矩阵：godPose 每帧都要算朝向，不新建 */
   private readonly godMat = new THREE.Matrix4()
 
+  /**
+   * 阴影贴图默认冻结（构造里关掉了 autoUpdate）。
+   *
+   * 院子是静止的、太阳是固定的，阴影贴图算一次就能一直用；每帧重画等于
+   * 把整个镇再画一遍（995 → 511 draw call 的差额全是白跑的）。这里记脏，
+   * 谁改了场景就喊一声（见 loop 里的消费点与 world.markShadow）。
+   */
+  private shadowDirty = true
+  /** 兜底节拍：每 30 帧无条件重画一次，万一哪处新增物件漏了打脏，半秒内也会补上 */
+  private shadowTick = 0
+
   /** 街上所有静态障碍（墙、房、家具）。进屋后换成 roomBoxes */
   private obstacles: AABB[] = []
   /** 正在播放生长动画的对象，t 从 0 走到 1 就出队 */
@@ -227,11 +238,22 @@ export class TownGame {
     private readonly getState: () => TownState,
     private readonly cb: TownCallbacks = {},
   ) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false })
+    // high-performance：双显卡笔记本上明确要独显（默认可能落在核显上，
+    // 这个镇子有 1000 个 mesh，核显跑起来会明显掉帧）。
+    // stencil: false：全项目没有一处用模板缓冲，省掉它也就省掉一层带宽。
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      alpha: false,
+      powerPreference: 'high-performance',
+      stencil: false,
+    })
     // 像素比封顶 2：3x 屏上再往上拉只是白烧 GPU，边缘锯齿肉眼已经看不出来
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     this.renderer.shadowMap.enabled = true
     this.renderer.shadowMap.type = THREE.PCFShadowMap
+    // 阴影只在场景变了的那一帧重画（见 shadowDirty / loop）：院子是静止的，
+    // 太阳和阴影相机都不动，贴图算一次就够用一辈子
+    this.renderer.shadowMap.autoUpdate = false
     this.renderer.outputColorSpace = THREE.SRGBColorSpace
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping
     // 1.06：配合半球光抬一点整体亮度，草和天空仍在安全范围内
@@ -648,6 +670,8 @@ export class TownGame {
       this.cb.onNearDoor?.(null, null, 0)
       this.cb.onRoomChange?.({ id: room.def.id, name: room.def.name, wood: room.wood })
       this.cb.onRoomFade?.(false)
+      // 外壳藏、屋子亮，可见性变了 —— 阴影得重画（黑场正好盖着这一下）
+      this.shadowDirty = true
     }
   }
 
@@ -670,6 +694,7 @@ export class TownGame {
       this.player.pitch = -0.02
       this.cb.onRoomChange?.(null)
       this.cb.onRoomFade?.(false)
+      this.shadowDirty = true
       this.detectDoor()
     }
   }
@@ -739,6 +764,7 @@ export class TownGame {
    * 买一件桌子会把另外三件已经摆好的也拆了重拼，闪一下。
    */
   syncFurni(map: Record<string, FurniId>): void {
+    let changed = false
     for (const [houseId, room] of this.world.rooms) {
       // 槽位顺序来自设计表，六个房间都按同一套槽位摆，房间之间才对齐
       for (const slot of SLOT_ORDER) {
@@ -751,8 +777,11 @@ export class TownGame {
           (want === 'table' && room.tableStyleNow() !== (this.tableState?.()[houseId] ?? null))
         if (want === now && !restyle) continue
         room.placeFurni(slot, want)
+        changed = true
       }
     }
+    // 家具是整件换掉的，没有生长动画，换完影子要跟着换
+    if (changed) this.shadowDirty = true
     this.refreshRoomBoxes()
   }
 
@@ -988,6 +1017,13 @@ export class TownGame {
     }
 
     this.world.setHighlight(this.nearPlot, this.getState().activeIds)
+    // 阴影只在有变化的那一帧重画。三路来源：本类自己改过场景（建房 / 家具）、
+    // 世界改过场景（门 / 房子 / 花坛 / 换款）、以及每 30 帧一次的兜底。
+    this.shadowTick = (this.shadowTick + 1) % 30
+    if (this.shadowDirty || this.world.takeShadowDirty() || this.shadowTick === 0) {
+      this.shadowDirty = false
+      this.renderer.shadowMap.needsUpdate = true
+    }
     this.renderer.render(this.scene, this.camera)
   }
 
@@ -1026,6 +1062,8 @@ export class TownGame {
    */
   private updateGrowing(dt: number): void {
     if (this.growing.length === 0) return
+    // 房子在弹，影子得逐帧跟着弹
+    this.shadowDirty = true
     for (let i = this.growing.length - 1; i >= 0; i--) {
       const g = this.growing[i]
       if (!g) continue
@@ -1222,7 +1260,11 @@ export class TownGame {
     window.removeEventListener('blur', this.onPointerLeave)
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown)
     this.renderer.domElement.removeEventListener('pointerleave', this.onPointerLeave)
+    // dispose() 只清 three 自己的缓存表，WebGL 上下文还活着 —— 纹理和顶点缓冲
+    // 仍然占着显存，浏览器对同时存在的上下文数量也有上限。显式丢一次上下文，
+    // 让驱动把这些一次全收回去（热更新反复挂载时尤其明显）。
     this.renderer.dispose()
+    this.renderer.forceContextLoss()
     this.renderer.domElement.remove()
   }
 }

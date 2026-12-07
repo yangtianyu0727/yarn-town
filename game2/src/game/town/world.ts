@@ -506,6 +506,30 @@ export class TownWorld {
 
   private disposed = false
 
+  /**
+   * 阴影贴图要不要重画。
+   *
+   * 院子里除了「长出来」的动画和玩家自己改建的东西，其余全是静止的；
+   * 平行光是固定的，阴影相机也固定 —— 换句话说阴影贴图本质上是个常量。
+   * 以前每帧都重画一遍：整镇 995 个 draw call 里有 484 个是阴影通道白跑的。
+   * 现在默认冻结（TownGame 关掉 autoUpdate），谁真的改了场景就在这儿打一枪。
+   *
+   * 初值 true：第一帧必须先把阴影算出来，否则开局全院没有影子。
+   */
+  private shadowDirty = true
+
+  /** 场景结构变了（加/删/换物件）：请求重画一次阴影 */
+  markShadow(): void {
+    this.shadowDirty = true
+  }
+
+  /** 取走脏标记，读一次就清掉 */
+  takeShadowDirty(): boolean {
+    if (!this.shadowDirty) return false
+    this.shadowDirty = false
+    return true
+  }
+
   /** 场景销毁：拦住还在飞的异步回调，别往已经拆掉的 root 上挂东西 */
   dispose(): void {
     this.disposed = true
@@ -872,6 +896,8 @@ export class TownWorld {
       this.root.remove(fellBack)
       gate.group.position.set(0, 0, TOWN.halfZ)
       this.root.add(gate.group)
+      // 拱门是异步到的、也不播放生长动画，影子得单独点名重画
+      this.markShadow()
       return gate
     })
   }
@@ -1007,6 +1033,9 @@ export class TownWorld {
         this.addStreetProps()
         this.addRoadFences(list)
         this.addNeighbors(list)
+        // 这六栋房连同小路、盆栽、后院、室内是一次性挂进来的，没有任何动画，
+        // 阴影不会自己跟上 —— 必须在这一批结束时点名重画一次
+        this.markShadow()
         return list
       })
       .catch((err: unknown) => {
@@ -1537,10 +1566,16 @@ export class TownWorld {
   setShelfStyles(map: Record<string, ShelfStyle>): void {
     const prev = this.shelfOverride
     this.shelfOverride = { ...map }
+    let changed = false
     for (const [id, room] of this.rooms) {
       if (prev && prev[id] === map[id]) continue
-      if (room.furni.get('wall') === 'shelf') room.refreshShelf()
+      if (room.furni.get('wall') === 'shelf') {
+        room.refreshShelf()
+        changed = true
+      }
     }
+    // 书架是整件换掉的，没有生长动画，换完影子要跟着换
+    if (changed) this.markShadow()
   }
 
   /**
@@ -1552,10 +1587,15 @@ export class TownWorld {
   setTableStyles(map: Record<string, TableStyle>): void {
     const prev = this.tableOverride
     this.tableOverride = { ...map }
+    let changed = false
     for (const [id, room] of this.rooms) {
       if (prev && prev[id] === map[id]) continue
-      if (room.furni.get('main') === 'table') room.refreshTable()
+      if (room.furni.get('main') === 'table') {
+        room.refreshTable()
+        changed = true
+      }
     }
+    if (changed) this.markShadow()
   }
 
   /**
@@ -2417,6 +2457,8 @@ export class TownWorld {
   // 整体等比放大反而像充气。动画结束即出列，不在数组里留空转。
   private updateGrowing(dt: number): void {
     if (this.growing.length === 0) return
+    // 有东西在弹，影子就得跟着变 —— 动画期间逐帧允许重画阴影
+    this.markShadow()
     for (let i = this.growing.length - 1; i >= 0; i--) {
       const g = this.growing[i]
       if (!g) continue
@@ -2596,6 +2638,8 @@ export class TownWorld {
     // 高亮指纹失效：这一块的挡位从「轮到它」变成「已建成」，
     // 下一帧 setHighlight 必须重算，不能因为 id 列表没变就跳过。
     this.highlightKey = ''
+    // 房子可能是「立刻出现」的（读档进来不播生长动画），影子要跟上
+    this.markShadow()
     return g
   }
 }

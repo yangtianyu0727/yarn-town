@@ -86,7 +86,7 @@ export function setShelfAnisotropy(n: number): void {
  * 换首屏少等一轮，值。
  */
 async function buildAll(): Promise<Map<ShelfStyle, ShelfModel>> {
-  return loadLibrary(SHELF_ORDER, URLS, (loader, style) => build(loader, style))
+  return loadLibrary(SHELF_ORDER, build)
 }
 
 /**
