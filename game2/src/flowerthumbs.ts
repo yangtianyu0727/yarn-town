@@ -11,7 +11,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { FLOWERS, FLOWER_ORDER, type FlowerStyle } from '@/game/design'
-import { readGltf } from '@/game/town/houses'
+import { readGltf } from '@/game/town/glb-kit'
 
 import urlTuft from '@/assets/flowers/tuft.glb?url'
 import urlBorder from '@/assets/flowers/border.glb?url'

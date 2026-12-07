@@ -16,11 +16,17 @@
  * 桌子是摆在屋子当中的大件，不贴墙 —— 见 `rooms.ts` 的 `placeFurni`。
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { TABLES, TABLE_ORDER, type TableStyle } from '../design'
-import { readGltf } from './houses'
 import { yarnify, YARN_PROP } from './yarn'
+import {
+  cloneModel,
+  dressMeshes,
+  fitScale,
+  groundCenter,
+  loadLibrary,
+  readGltf,
+} from './glb-kit'
 
 import urlDesk from '@/assets/tables/desk.glb?url'
 import urlNightstand from '@/assets/tables/nightstand.glb?url'
@@ -73,15 +79,11 @@ export function setTableAnisotropy(n: number): void {
   maxAniso = Math.max(1, n)
 }
 
-/** 四款桌子逐个串行加载，理由同花坛：避免贴图同时解包占双倍峰值内存 */
+/**
+ * 四款桌子并行装载，结果按 TABLE_ORDER 排好（跟书架同理）。
+ */
 async function buildAll(): Promise<Map<TableStyle, TableModel>> {
-  const loader = new GLTFLoader()
-  loader.setMeshoptDecoder(MeshoptDecoder)
-  const out = new Map<TableStyle, TableModel>()
-  for (const style of TABLE_ORDER) {
-    out.set(style, await build(loader, style))
-  }
-  return out
+  return loadLibrary(TABLE_ORDER, URLS, (loader, style) => build(loader, style))
 }
 
 /**
@@ -101,42 +103,23 @@ async function build(loader: GLTFLoader, style: TableStyle): Promise<TableModel>
   inner.rotation.y = TABLE_YAW[style]
   inner.updateMatrixWorld(true)
 
-  const raw = new THREE.Box3().setFromObject(inner).getSize(new THREE.Vector3())
-  const k = def.height / Math.max(0.001, raw.y)
-  inner.scale.setScalar(k)
-  inner.updateMatrixWorld(true)
+  // 按**高度**缩放（0.75m）—— 四张桌子摆一间屋桌面要齐平，
+  // 宽窄各随原比例，绝不能按宽度归一（会被拉成两米半的衣柜）。
+  fitScale(inner, 'y', def.height)
+  // 包围盒中心即轴心（左右对称），底面贴地
+  const { size } = groundCenter(inner)
 
-  const box = new THREE.Box3().setFromObject(inner)
-  const size = box.getSize(new THREE.Vector3())
-  const center = box.getCenter(new THREE.Vector3())
-  // 底面贴地、水平居中；y 只抬到 0，别把桌脚埋进地板
-  inner.position.set(-center.x, -box.min.y, -center.z)
-
-  let tris = 0
-  inner.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (!mesh.isMesh) return
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    for (const m of mats) {
-      const std = m as THREE.MeshStandardMaterial
-      if (!std.isMeshStandardMaterial) continue
+  const { tris } = dressMeshes(inner, {
+    aniso: maxAniso,
+    withEmissive: true,
+    tune: (std) => {
       // 跟书架同一个理由：AIGC 出来的老木头带高金属度，在屋里灯下一照像上了清漆的塑料
       std.metalness = Math.min(std.metalness, 0.1)
       std.roughness = Math.max(std.roughness, 0.6)
       std.envMapIntensity = 0.5
       // 桌子同上；桌面是平的，针脚在平光下最容易被看穿，这里靠 bump 撑住
       yarnify(std, YARN_PROP)
-      for (const tex of [std.map, std.normalMap, std.roughnessMap, std.emissiveMap]) {
-        if (tex) {
-          tex.anisotropy = maxAniso
-          tex.needsUpdate = true
-        }
-      }
-    }
-    const geo = mesh.geometry
-    tris += geo.index ? geo.index.count / 3 : (geo.attributes.position?.count ?? 0) / 3
+    },
   })
 
   const group = new THREE.Group()
@@ -170,15 +153,5 @@ export function instantiateTable(
   lib: Map<TableStyle, TableModel>,
   style: TableStyle,
 ): TableModel | null {
-  const src = lib.get(style)
-  if (!src) return null
-  const group = src.group.clone(true)
-  group.traverse((o) => {
-    const m = o as THREE.Mesh
-    if (m.isMesh) {
-      m.castShadow = true
-      m.receiveShadow = true
-    }
-  })
-  return { ...src, group }
+  return cloneModel(lib, style)
 }

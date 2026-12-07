@@ -22,10 +22,10 @@
  * 得再量一次才有真实的 min.y / center —— 只量一次的话底面会浮空。
  */
 import * as THREE from 'three'
-import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { HOUSES, type HouseDef } from '../design'
 import { yarnify, yarnifyAuto, YARN_HOUSE } from './yarn'
+import { dressMeshes, fitScale, groundCenter, makeLoader, readGltf } from './glb-kit'
 
 import urlA from '@/assets/houses/house-a.glb?url'
 import urlB from '@/assets/houses/house-b.glb?url'
@@ -84,66 +84,19 @@ export function loadHouses(): Promise<LoadedHouse[]> {
 }
 
 /**
- * 把 data: URI 自己解成 ArrayBuffer。
+ * 逐栋加载，一栋一个 try，不让单栋失败拖垮整批。
  *
- * 单文件版靠 `assetsInlineLimit` 把 GLB 内联成 `data:application/octet-stream;base64,...`，
- * 但预览面板 / iframe 这类环境常常带 `connect-src 'self'` 的 CSP ——
- * `fetch('data:...')` 会被直接拒掉。GLTFLoader 内部走的就是 fetch，
- * 于是六栋房全部静默失败，画面里只剩门、栅栏、树、花坛（全是程序化几何体），
- * 一栋房子都没有，而且控制台一声不响。用户看到的就是这个。
+ * 六栋房**并行**读。串行是上一版的做法（理由是「避免多栋同时解析把首帧拖长」），
+ * 但那是在本地 dev 上得出的结论：六个文件都在内存里，串并行没差。
+ * 线上不一样 —— 每栋 220–270KB 要各自走一次网络往返，串行等于把 6 次
+ * 延迟叠起来，弱网下房子就一栋一栋往外蹦；这时候加载遮罩已经撤了，
+ * 玩家看到的就是「房子不出现、一直在闪」。并行只多花解析的 CPU，
+ * 而这段时间画面本来就压在遮罩下面，看不出来。
  *
- * 自己解码再 `loader.parse()`，全程零网络请求，CSP 管不着。
- */
-function dataUriToBuffer(url: string): ArrayBuffer {
-  const comma = url.indexOf(',')
-  if (comma < 0) throw new Error('不是合法的 data URI')
-  const body = url.slice(comma + 1).replace(/\s/g, '')
-  const bin = atob(body)
-  const bytes = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
-  return bytes.buffer
-}
-
-/**
- * 读一个 GLB：data: URI 走自己解码（绕开 CSP），普通 URL 交给 loader。
- *
- * 门（gate.ts）也复用这个函数 —— 它同样是内联进来的 GLB，
- * 同样会遇到 fetch(data:) 被 CSP 拦掉的问题。
- */
-export function readGltf(loader: GLTFLoader, url: string): Promise<GLTF> {
-  if (!url.startsWith('data:')) return loader.loadAsync(url)
-  return new Promise<GLTF>((resolve, reject) => {
-    let buf: ArrayBuffer
-    try {
-      buf = dataUriToBuffer(url)
-    } catch (err) {
-      reject(err)
-      return
-    }
-    // 第二个参数是资源根路径，单文件里没有任何外部资源，空串就行
-    loader.parse(buf, '', resolve, reject)
-  })
-}
-
-/**
- * 逐栋加载。一栋一个 try，不让单栋失败拖垮整批。
- *
- * 这里的 `await` 是串行的，不是并行 —— 六栋房同时解析会在低端机上卡住
- * 主线程一秒多，串行反而让第一栋更快出现在画面上。
+ * 每栋各自 try/catch：一栋挂了只影响自己，不会把整批 Promise.all 打穿。
  */
 async function buildAll(): Promise<LoadedHouse[]> {
-  const loader = new GLTFLoader()
-  loader.setMeshoptDecoder(MeshoptDecoder)
-  // 六栋房**并行**读，不再一栋等一栋。
-  //
-  // 串行是上一版的做法（注释里写的理由是「避免多栋同时解析把首帧拖长」），
-  // 但那是在本地 dev 上得出的结论：六个文件都在内存里，串并行没差。
-  // 线上不一样 —— 每栋 220–270KB 要各自走一次网络往返，串行等于把 6 次
-  // 延迟叠起来，弱网下房子就一栋一栋往外蹦；这时候加载遮罩已经撤了，
-  // 玩家看到的就是「房子不出现、一直在闪」。并行只多花解析的 CPU，
-  // 而这段时间画面本来就压在遮罩下面，看不出来。
-  //
-  // 每栋各自 try/catch：一栋挂了只影响自己，不会把整批 Promise.all 打穿。
+  const loader = makeLoader()
   return Promise.all(
     HOUSES.map(async (def) => {
       try {
@@ -174,51 +127,26 @@ async function build(loader: GLTFLoader, def: HouseDef): Promise<LoadedHouse> {
   inner.rotation.y = def.door === 'px' ? -Math.PI / 2 : Math.PI / 2
   inner.updateMatrixWorld(true)
 
-  const raw = new THREE.Box3().setFromObject(inner)
-  const size = raw.getSize(new THREE.Vector3())
-  // 按高度归一：所有房子统一到设计表里那一档，人眼才有一致的尺度感
-  const k = def.height / Math.max(0.001, size.y)
-  inner.scale.setScalar(k)
-  inner.updateMatrixWorld(true)
-
-  // 缩放过之后必须重新量：raw 是缩放前的盒子，拿它算贴地会浮空/陷地
-  const scaled = new THREE.Box3().setFromObject(inner)
-  const center = scaled.getCenter(new THREE.Vector3())
+  // 按高度归一：所有房子统一到设计表里那一档，人眼才有一致的尺度感。
+  // 缩放过之后必须重新量（fitScale / groundCenter 内部各自量一次），
+  // 拿缩放前的盒子算贴地会浮空或陷地。
+  fitScale(inner, 'y', def.height)
   // 水平居中 + 底面贴 y=0。不抬 2cm，抬高放在外层 group 上统一做（见下）
-  inner.position.set(-center.x, -scaled.min.y, -center.z)
+  groundCenter(inner)
 
   // 顺手统计面数和网格数，开发模式下打日志，方便对比压缩前后的模型
-  let tris = 0
-  let meshes = 0
-  inner.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (!mesh.isMesh) return
-    meshes += 1
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    // 镇上没有环境贴图，压一压高光，免得屋顶像塑料
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    for (const m of mats) {
-      const std = m as THREE.MeshStandardMaterial
-      if (std.isMeshStandardMaterial) {
-        std.metalness = Math.min(std.metalness, 0.05)
-        std.roughness = Math.max(std.roughness, 0.78)
-        std.envMapIntensity = 0.32
-        // 各向异性：斜着看屋顶/墙面时不再一片糊
-        for (const tex of [std.map, std.normalMap, std.roughnessMap]) {
-          if (tex) {
-            tex.anisotropy = maxAniso
-            tex.needsUpdate = true
-          }
-        }
-        // 毛线质感：贴图管「这面墙是什么颜色花样的」，着色器管「它是织出来的」。
-        // 两者叠加而不是替换 —— 房子上的门窗、瓦片、砖缝全靠贴图认，
-        // 换成程序化图案会立刻变成一坨没有细节的布。
-        yarnify(std, YARN_HOUSE)
-      }
-    }
-    const geo = mesh.geometry
-    tris += geo.index ? geo.index.count / 3 : (geo.attributes.position?.count ?? 0) / 3
+  const { tris, meshes } = dressMeshes(inner, {
+    aniso: maxAniso,
+    tune: (std) => {
+      // 镇上没有环境贴图，压一压高光，免得屋顶像塑料
+      std.metalness = Math.min(std.metalness, 0.05)
+      std.roughness = Math.max(std.roughness, 0.78)
+      std.envMapIntensity = 0.32
+      // 毛线质感：贴图管「这面墙是什么颜色花样的」，着色器管「它是织出来的」。
+      // 两者叠加而不是替换 —— 房子上的门窗、瓦片、砖缝全靠贴图认，
+      // 换成程序化图案会立刻变成一坨没有细节的布。
+      yarnify(std, YARN_HOUSE)
+    },
   })
 
   const group = new THREE.Group()

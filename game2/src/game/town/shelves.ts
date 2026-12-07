@@ -14,11 +14,17 @@
  *     单独量底座。
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { SHELVES, SHELF_ORDER, type ShelfStyle } from '../design'
-import { readGltf } from './houses'
 import { yarnify, YARN_PROP } from './yarn'
+import {
+  cloneModel,
+  dressMeshes,
+  fitScale,
+  groundCenter,
+  loadLibrary,
+  readGltf,
+} from './glb-kit'
 
 import urlAntique from '@/assets/shelves/antique.glb?url'
 import urlCabinet from '@/assets/shelves/cabinet.glb?url'
@@ -71,15 +77,16 @@ export function setShelfAnisotropy(n: number): void {
   maxAniso = Math.max(1, n)
 }
 
-/** 四款书架逐个串行加载，理由同花坛：避免贴图同时解包占双倍峰值内存 */
+/**
+ * 四款书架并行装载，结果按 SHELF_ORDER 排好。
+ *
+ * 以前是串行（理由是「四份贴图同时解包会顶高显存峰值」），但线上每款
+ * 都要走一次网络往返，串行等于把四次延迟叠起来 —— 而书架是进屋才看见的
+ * 东西，它拖慢的是整批异步链的最后一段。并行后峰值内存多几十 MB，
+ * 换首屏少等一轮，值。
+ */
 async function buildAll(): Promise<Map<ShelfStyle, ShelfModel>> {
-  const loader = new GLTFLoader()
-  loader.setMeshoptDecoder(MeshoptDecoder)
-  const out = new Map<ShelfStyle, ShelfModel>()
-  for (const style of SHELF_ORDER) {
-    out.set(style, await build(loader, style))
-  }
-  return out
+  return loadLibrary(SHELF_ORDER, URLS, (loader, style) => build(loader, style))
 }
 
 /**
@@ -99,27 +106,15 @@ async function build(loader: GLTFLoader, style: ShelfStyle): Promise<ShelfModel>
   inner.rotation.y = SHELF_YAW[style]
   inner.updateMatrixWorld(true)
 
-  const raw = new THREE.Box3().setFromObject(inner).getSize(new THREE.Vector3())
-  const k = def.height / Math.max(0.001, raw.y)
-  inner.scale.setScalar(k)
-  inner.updateMatrixWorld(true)
+  // 按**高度**缩放（1.95m）—— 六间屋摆六个不会一高一矮
+  fitScale(inner, 'y', def.height)
+  // 书架左右对称，包围盒中心就是轴心：底面贴地、水平居中
+  const { size } = groundCenter(inner)
 
-  const box = new THREE.Box3().setFromObject(inner)
-  const size = box.getSize(new THREE.Vector3())
-  const center = box.getCenter(new THREE.Vector3())
-  // 底面贴地、水平居中；y 只抬到 0，别把柜脚埋进地板
-  inner.position.set(-center.x, -box.min.y, -center.z)
-
-  let tris = 0
-  inner.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (!mesh.isMesh) return
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    for (const m of mats) {
-      const std = m as THREE.MeshStandardMaterial
-      if (!std.isMeshStandardMaterial) continue
+  const { tris } = dressMeshes(inner, {
+    aniso: maxAniso,
+    withEmissive: true,
+    tune: (std) => {
       // AIGC 出来的老木头常常带 0.9 的金属度，在屋里灯下一照像上了清漆的塑料。
       // 木头压到 0.1 以内、粗糙度提到 0.6，才是「上过蜡的旧木头」。
       std.metalness = Math.min(std.metalness, 0.1)
@@ -127,15 +122,7 @@ async function build(loader: GLTFLoader, style: ShelfStyle): Promise<ShelfModel>
       std.envMapIntensity = 0.5
       // 书架是屋里最常凑近看的东西，针脚必须跟墙一致，不然像搬进来一件真家具
       yarnify(std, YARN_PROP)
-      for (const tex of [std.map, std.normalMap, std.roughnessMap, std.emissiveMap]) {
-        if (tex) {
-          tex.anisotropy = maxAniso
-          tex.needsUpdate = true
-        }
-      }
-    }
-    const geo = mesh.geometry
-    tris += geo.index ? geo.index.count / 3 : (geo.attributes.position?.count ?? 0) / 3
+    },
   })
 
   const group = new THREE.Group()
@@ -169,15 +156,5 @@ export function instantiateShelf(
   lib: Map<ShelfStyle, ShelfModel>,
   style: ShelfStyle,
 ): ShelfModel | null {
-  const src = lib.get(style)
-  if (!src) return null
-  const group = src.group.clone(true)
-  group.traverse((o) => {
-    const m = o as THREE.Mesh
-    if (m.isMesh) {
-      m.castShadow = true
-      m.receiveShadow = true
-    }
-  })
-  return { ...src, group }
+  return cloneModel(lib, style)
 }

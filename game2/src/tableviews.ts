@@ -10,7 +10,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { readGltf } from '@/game/town/houses'
+import { readGltf } from '@/game/town/glb-kit'
 
 import urlDesk from '@/assets/tables/desk.glb?url'
 import urlNightstand from '@/assets/tables/nightstand.glb?url'
