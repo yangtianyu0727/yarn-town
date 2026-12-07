@@ -15,11 +15,22 @@
  * 三个手感数值是调出来的，不是抄的默认值：
  *   - 眼高 1.25m（下限见 eyeHeight 的注释，压到 1.15 以下会挡门）
  *   - 碰撞半径 0.42m：直径 0.84m，从 1.55m 宽的门洞里过还有余量
- *   - 走 2.7m/s、按住 Shift 4.6m/s：院子才 23 × 36 米，
- *     再快就没有「逛」的感觉了
+ *   - 走 1.15m/s、按住 Shift 2.2m/s：这个是被**腿长**逼出来的，不是手感
+ *     调出来的 —— 角色只有 1.18m 高，髋到踝 0.325m，脚钉在地上时一步最多
+ *     迈 0.30m。要走更快只能提步频，越界就变成跑（腾空）。
+ *     完整推导见 avatar.ts 文件头那几个常量
  */
 import * as THREE from 'three'
 import { GATE, SPAWN, TOWN } from '../design'
+
+/**
+ * 走路 / 小跑的速度（米/秒）。
+ *
+ * 这两个数同时被三处读：移动逻辑、第一人称镜头起伏的归一化、
+ * 角色的步频。放在这里导出，是为了让「改速度」只改一处。
+ */
+export const WALK_SPEED = 1.15
+export const RUN_SPEED = 2.2
 
 /**
  * 轴对齐的碰撞矩形（俯视图上的一块矩形，不含高度）。
@@ -217,8 +228,8 @@ export class Player {
 
     // 斜着走不能比直着走快：先把合成方向归一化，再统一乘速度
     if (wish.lengthSq() > 0) wish.normalize()
-    // 2.7 m/s 接近真人散步；按住 Shift 的 4.6 m/s 是小跑，赶路时才用
-    const speed = keys.has('shift') ? 4.6 : 2.7
+    // 1.15 m/s 是这条腿的走路步速；按住 Shift 的 2.2 m/s 是小跑，赶路时才用
+    const speed = keys.has('shift') ? RUN_SPEED : WALK_SPEED
     wish.multiplyScalar(speed)
 
     // 指数平滑 k = 1 - e^(-11dt)：与帧率无关，11 大约是「松手后 0.2 秒停住」。
@@ -259,9 +270,9 @@ export class Player {
     this.camT = 1
   }
 
-  /** 水平速度相对常速的比值（0 站住、1 常速、约 1.7 小跑）。角色动画要用 */
-  get speed01(): number {
-    return this.velocity.length() / 2.7
+  /** 水平速度（m/s）。角色步频要拿真速度算，不然一变速就滑步 */
+  get speed(): number {
+    return this.velocity.length()
   }
 
   /** 松手 / 窗口失焦时清速度，否则人还会顺着惯性滑一小段 */
@@ -279,7 +290,7 @@ export class Player {
    * 第三人称镜头在身后两米，再照搬起伏会像摄像机绑在跑步机上。
    */
   writeFirstPersonCamera(cam: THREE.PerspectiveCamera): void {
-    const moving = Math.min(1, this.velocity.length() / 2.7)
+    const moving = Math.min(1, this.velocity.length() / WALK_SPEED)
     // 0.024 而不是 0.03：眼高降到 1.42 后，同样的晃动幅度看着更颠
     const bobY = Math.sin(this.bob * 2) * 0.024 * moving
     cam.position.set(this.position.x, this.eyeHeight + bobY, this.position.z)

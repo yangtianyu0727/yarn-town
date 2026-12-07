@@ -329,6 +329,8 @@ export class TownGame {
     // 不这么做的话第一帧会从人眼高度「跳」到角色身后
     this.player.pitch = TPS_PITCH
     this.scene.add(this.avatar.group)
+    // 扬尘不挂在角色身下 —— 尘要留在被踩出来的那块地上
+    this.scene.add(this.avatar.fx)
     this.avatar.group.position.copy(this.player.position)
     this.avatar.group.rotation.y = this.player.facing
     this.player.writeThirdPersonCamera(this.camera, TPS_DIST, this.obstacles, 0)
@@ -665,7 +667,7 @@ export class TownGame {
       )
       a.group.rotation.y = this.player.facing
     }
-    a.update(dt, this.player.speed01)
+    a.update(dt, this.player.speed)
   }
 
   /**
