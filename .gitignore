@@ -7,6 +7,7 @@
 /game2/single/
 /game2/_rebuild/
 /game2/.tmp/
+/game2/_fbx/
 /_frames/
 
 # ---- 单文件交付物（约 12MB，npm run build:single 生成）----

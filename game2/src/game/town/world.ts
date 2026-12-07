@@ -355,6 +355,11 @@ export interface BedBox {
   maxX: number
   minZ: number
   maxZ: number
+  /**
+   * 给第三人称相机用的高度（米）。角色碰撞完全不看它 —— 角色只有一个高度。
+   * 花坛不到 1m、路灯底座更矮，相机在它们上方路过时不该被推近。
+   */
+  h?: number
 }
 
 /**
@@ -1796,6 +1801,7 @@ export class TownWorld {
         maxX: lamp.x + hw,
         minZ: lamp.z - hd,
         maxZ: lamp.z + hd,
+        h: 0.6,
       }
       this.lampBoxById.set(lamp.id, box)
       this.lampBoxes.push(box)
@@ -1905,6 +1911,7 @@ export class TownWorld {
         maxX: bed.x + bx,
         minZ: bed.z - bz,
         maxZ: bed.z + bz,
+        h: 0.8,
       }
       this.bedBoxById.set(bed.id, box)
       this.bedBoxes.push(box)
