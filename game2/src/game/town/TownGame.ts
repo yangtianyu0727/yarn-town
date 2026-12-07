@@ -171,11 +171,10 @@ export class TownGame {
    * 这样 game 只认一个函数，换存档格式也不用动这里。
    */
   private doorNeed: ((houseId: string) => number) | null = null
-  /** 屋里的家具 / 街边的装饰 / 场景花坛的款式，同样是注入进来的「当前状态」读取器 */
+  /** 屋里的家具 / 书架 / 桌子的款式，同样是注入进来的「当前状态」读取器 */
+  // 花坛与路灯不需要常驻读取器：它们的款式只在 syncBeds / syncLamps 被调用时
+  // 现取一次，取完就能扔，留着字段只是多一处可能过期、没人读的状态。
   private furniState: (() => Record<string, FurniId>) | null = null
-  private decorState: (() => Record<string, DecorPlacement>) | null = null
-  private bedState: (() => Record<string, FlowerStyle>) | null = null
-  private lampState: (() => Record<string, LampStyle>) | null = null
   private shelfState: (() => Record<string, ShelfStyle>) | null = null
   private tableState: (() => Record<string, TableStyle>) | null = null
   /** 站在哪处空花池旁边（null = 不在） */
@@ -708,9 +707,6 @@ export class TownGame {
     tables: () => Record<string, TableStyle>,
   ): void {
     this.furniState = furni
-    this.decorState = decor
-    this.bedState = beds
-    this.lampState = lamps
     this.shelfState = shelves
     this.tableState = tables
     // 款式要先灌进去，再摆家具 —— 不然第一帧的书架 / 桌子用的是兜底款

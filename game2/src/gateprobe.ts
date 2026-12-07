@@ -42,7 +42,6 @@ const ground = new THREE.Mesh(
 ground.position.y = -0.002
 scene.add(ground)
 
-const camera = new THREE.PerspectiveCamera(30, 1, 0.05, 80)
 const loader = new GLTFLoader()
 
 async function main(): Promise<void> {

@@ -19,11 +19,8 @@
 import * as THREE from 'three'
 import {
   DECOR_SPOTS,
-  FLOWERS,
   FLOWER_ORDER,
   FLOWER_SPREAD,
-  HOUSES,
-  LAMPS,
   LAMP_ORDER,
   LAMP_SPREAD,
   LANE,
@@ -435,14 +432,11 @@ export class TownWorld {
     metalness: 0.35,
   })
 
-  /** 南门的花园拱门（异步加载完才有；读不出来时保持 null，用程序化木牌坊） */
-  private gate: LoadedGate | null = null
   private disposed = false
 
   /** 场景销毁：拦住还在飞的异步回调，别往已经拆掉的 root 上挂东西 */
   dispose(): void {
     this.disposed = true
-    this.gate = null
   }
 
   private laneCurve: THREE.CatmullRomCurve3
@@ -797,7 +791,6 @@ export class TownWorld {
       this.root.remove(fellBack)
       gate.group.position.set(0, 0, TOWN.halfZ)
       this.root.add(gate.group)
-      this.gate = gate
       return gate
     })
   }
