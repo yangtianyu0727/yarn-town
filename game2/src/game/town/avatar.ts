@@ -91,7 +91,15 @@ const LIFT_RUN = 0.11
 const IMPACT = 0.013
 
 const ARM_SWING = 0.34
-const ARM_OUT = 0.1
+
+/**
+ * 站立时手臂离身体的角度（弧度，约 12°）。
+ *
+ * 这个数不是随手挑的：再小，手就缩进那条宽松工装裤里看不见了（量过，8° 时
+ * 腕子在 ±0.103m，裤腰已经有 0.11m 宽）；再大，正面看就是「叉着胳膊」走路。
+ * 手臂的实际角度由 squareShoulders 按这个目标值摆，不吃绑定姿态那套歪的。
+ */
+const ARM_SPLAY = 0.21
 
 /** 扬尘槽位数。一次落脚放 2 片，走路 3.4 步/秒，6 步的就够循环了 */
 const PUFF_N = 12
@@ -212,6 +220,13 @@ export class Avatar {
   private legs: LegData[] | null = null
   /** 脚能从髋底下挪出去多远，见 measureReach */
   private stepReach = 0.13
+
+  /* 上半身的「摆正」修正，全部由 squareShoulders 在绑定姿态下量一次算好，
+     之后每帧左乘上去。装不上的骨骼留恒等（默认构造就是恒等，乘了等于没乘） */
+  private readonly chestFix = new THREE.Quaternion()
+  private readonly neckFix = new THREE.Quaternion()
+  /** 左右各一份，键是 L / R */
+  private readonly armFix = new Map<string, THREE.Quaternion>()
 
   /** 累计走了多少步（连续量）。推进速度 = 距离 / 步幅，不是时间 */
   private stepPhase = 0
@@ -395,6 +410,8 @@ export class Avatar {
     this.legs = legs.length === 2 ? legs : null
     if (legs.length === 2) this.squareHips(legs)
     this.stepReach = legs.length === 2 ? this.measureReach(legs[0]!) : 0.13
+    // 和腿一样，趁「原点 + 朝向 0 + 纯绑定姿态」这个唯一的好时机量上半身
+    this.squareShoulders()
 
     this.group.position.copy(keepPos)
     this.group.rotation.y = keepYaw
@@ -447,6 +464,96 @@ export class Avatar {
     const vert = leg.hipY - leg.ankleY - CROUCH
     const lat = Math.abs(leg.footX - leg.hipX)
     return Math.sqrt(Math.max(0.01, reach * reach - vert * vert - lat * lat)) * 0.95
+  }
+
+  /**
+   * 把肩线摆平 —— 「肩膀是正的」只有这一个来源，和 squareHips 是同一套思路。
+   *
+   * 这份模型的绑定姿态是手工摆出来的：量下来左肩比右肩高 2.5cm，整条肩线还有
+   * 3.9° 的偏转，正面看就是「歪着站」。不动绑定姿态（模型文件一个字节不改），
+   * 改成在胸骨上叠一个修正旋转，分三步：
+   *
+   *  1. Chest_M 转到肩线正好躺在 X 轴上 —— 高低和偏转一起消掉；
+   *  2. Neck_M 反向转回来。不这么做的话，胸一转，7cm 之外的脖子被一起带走，
+   *     头会横移将近 3cm：肩正了、头歪了，比原来更难看。反向之后头颈的世界
+   *     朝向和原来一模一样（实测头部方位角 -88.21° → -88.21°，零变化）；
+   *  3. 手臂：胸一转，两条胳膊跟着转，左右张开角从 21°/18° 变成 13°/26°，
+   *     正面看一宽一窄。所以不继承各自的角度，两边都按 ARM_SPLAY 重给，
+   *     前后分量取两者的平均，免得一只手前一只手后。
+   *
+   * 三个修正都是**常量**，量一次就够，之后每帧左乘到骨骼上（见 applyFix）。
+   * 找不到骨骼就留恒等 —— 最多退回「原来那个歪样子」，不该整只角色不动。
+   */
+  private squareShoulders(): void {
+    const shL = this.bones.get('Shoulder_L')
+    const shR = this.bones.get('Shoulder_R')
+    const chest = this.bones.get('Chest_M')
+    const neck = this.bones.get('Neck_M')
+    const wrL = this.bones.get('Wrist_L')
+    const wrR = this.bones.get('Wrist_R')
+    if (!shL || !shR || !chest || !neck || !wrL || !wrR) return
+
+    const line = new THREE.Vector3()
+      .subVectors(shL.getWorldPosition(new THREE.Vector3()), shR.getWorldPosition(new THREE.Vector3()))
+      .normalize()
+    const target = new THREE.Vector3(line.x < 0 ? -1 : 1, 0, 0)
+    const fix = new THREE.Quaternion().setFromUnitVectors(line, target)
+
+    // 量之前先把要动的四根骨存下来，量完一根不少地还原
+    const keep = new Map<THREE.Bone, THREE.Quaternion>()
+    for (const b of [chest, neck, shL, shR]) keep.set(b, b.quaternion.clone())
+
+    this.toLocal(chest, fix, this.chestFix)
+    this.toLocal(neck, fix.clone().invert(), this.neckFix)
+    this.applyFix('Chest_M', this.chestFix)
+    this.applyFix('Neck_M', this.neckFix)
+    this.group.updateMatrixWorld(true)
+
+    const want = new THREE.Vector3()
+    const d = new Map<string, THREE.Vector3>()
+    let dz = 0
+    const sides: Array<['L' | 'R', THREE.Bone, THREE.Bone]> = [
+      ['L', shL, wrL],
+      ['R', shR, wrR],
+    ]
+    for (const [side, sh, wr] of sides) {
+      const v = new THREE.Vector3()
+        .subVectors(wr.getWorldPosition(new THREE.Vector3()), sh.getWorldPosition(new THREE.Vector3()))
+        .normalize()
+      d.set(side, v)
+      dz += v.z
+    }
+    dz /= 2
+    for (const [side, sh] of sides) {
+      want.set(side === 'L' ? -Math.sin(ARM_SPLAY) : Math.sin(ARM_SPLAY), -Math.cos(ARM_SPLAY), dz).normalize()
+      const local = new THREE.Quaternion()
+      this.toLocal(sh, new THREE.Quaternion().setFromUnitVectors(d.get(side)!, want), local)
+      this.armFix.set(side, local)
+    }
+
+    for (const [b, q] of keep) b.quaternion.copy(q)
+    this.group.updateMatrixWorld(true)
+  }
+
+  /**
+   * 世界空间的一个旋转 → 骨骼父空间的左乘量。
+   *
+   * 直接改 bone.quaternion（左乘）等于在世界里转了那个角，不用关心模型那套
+   * Maya 局部轴（每根骨都不一样，见文件头）。前提是父骨的世界朝向和量的时候
+   * 一致 —— 这里量的是绑定姿态，只有角色朝向 group.rotation.y 会变，而朝向是
+   * 整体绕 Y 转，转进去正好跟着人一起走，不会失效。
+   */
+  private toLocal(bone: THREE.Bone, world: THREE.Quaternion, out: THREE.Quaternion): void {
+    const qp = bone.parent
+      ? bone.parent.getWorldQuaternion(new THREE.Quaternion())
+      : new THREE.Quaternion()
+    out.copy(qp).invert().multiply(world).multiply(qp)
+  }
+
+  /** 把量好的修正左乘到骨骼当前姿态上；没有这根骨 / 没有修正就静默跳过 */
+  private applyFix(name: string, fix?: THREE.Quaternion): void {
+    const bone = this.bones.get(name)
+    if (bone && fix) bone.quaternion.premultiply(fix)
   }
 
   /**
@@ -514,14 +621,26 @@ export class Avatar {
     // 这里要的是「整个人往前压一点」，用世界轴最稳
     this.body.rotation.x = run * 0.05 * w
 
-    /* 手臂：与同侧腿反相。pL=0 时左脚在前，所以左臂往后摆 */
+    /* 手臂：与同侧腿反相。横向只留走路时那一点点让位（防手蹭到宽松的裤腰），
+       站立时的张开角已经写进 ARM_SPLAY，由 squareShoulders 的修正给出 */
     const legSig = Math.cos(pL * Math.PI * 2)
-    const out = ARM_OUT + 0.03 * w
+    const out = 0.03 * w
     this.pose('Shoulder_L', -legSig * ARM_SWING * w, 0, out)
     this.pose('Shoulder_R', legSig * ARM_SWING * w, 0, -out)
+    this.applyFix('Shoulder_L', this.armFix.get('L'))
+    this.applyFix('Shoulder_R', this.armFix.get('R'))
     /* 躯干：走动时上身轻微反向扭，站立时换成呼吸。
        跑的幅度大一点，不然前倾之后看着像块木板 */
     this.pose('Spine1_M', breath * 0.012 * (1 - w), 0, -legSig * (0.04 + 0.04 * run) * w)
+
+    /* 肩线摆平 + 头颈保原样（见 squareShoulders）。乘在躯干扭动之后：
+       扭的是 Spine1_M，胸/颈这两道修正是常量，两者互不覆盖。
+       注意先 pose(0,0,0) 把这两根骨写回绑定姿态 —— 修正本身是「左乘」，
+       不先复位的话会一帧叠一帧，转上几秒钟人就成了麻花 */
+    this.pose('Chest_M', 0, 0, 0)
+    this.pose('Neck_M', 0, 0, 0)
+    this.applyFix('Chest_M', this.chestFix)
+    this.applyFix('Neck_M', this.neckFix)
 
     /* 腿：先复位再让 IK 覆盖。复位是必须的 —— IK 每帧从绑定姿态
        重新算起，不然误差会一帧帧累积，腿会自己慢慢转歪 */
