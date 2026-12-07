@@ -69,7 +69,6 @@ export function readGltf(loader: GLTFLoader, url: string): Promise<GLTF> {
  */
 export async function loadLibrary<S extends string, M>(
   order: readonly S[],
-  urls: Record<S, string>,
   build: (loader: GLTFLoader, style: S) => Promise<M>,
 ): Promise<Map<S, M>> {
   const loader = makeLoader()

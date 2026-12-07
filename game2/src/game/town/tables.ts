@@ -83,7 +83,7 @@ export function setTableAnisotropy(n: number): void {
  * 四款桌子并行装载，结果按 TABLE_ORDER 排好（跟书架同理）。
  */
 async function buildAll(): Promise<Map<TableStyle, TableModel>> {
-  return loadLibrary(TABLE_ORDER, URLS, (loader, style) => build(loader, style))
+  return loadLibrary(TABLE_ORDER, build)
 }
 
 /**

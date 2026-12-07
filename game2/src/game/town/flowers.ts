@@ -67,7 +67,7 @@ export function setFlowerAnisotropy(n: number): void {
  * 贴图解码的峰值内存多出来的一点，换取首屏少等一轮。
  */
 async function buildAll(): Promise<Map<FlowerStyle, FlowerModel>> {
-  return loadLibrary(FLOWER_ORDER, URLS, (loader, style) => build(loader, style))
+  return loadLibrary(FLOWER_ORDER, build)
 }
 
 /**

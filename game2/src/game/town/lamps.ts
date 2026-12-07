@@ -102,7 +102,7 @@ export function setLampAnisotropy(n: number): void {
  * 跟花坛同理：线上每款一次网络往返，串行只是把延迟叠起来。
  */
 async function buildAll(): Promise<Map<LampStyle, LampModel>> {
-  return loadLibrary(LAMP_ORDER, URLS, (loader, style) => build(loader, style))
+  return loadLibrary(LAMP_ORDER, build)
 }
 
 /**
