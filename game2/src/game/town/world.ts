@@ -47,6 +47,7 @@ import {
 } from '../design'
 import { createBuilding, spinningWheel } from './buildings'
 import { yarnify, yarnifyAuto, YARN_FENCE, YARN_GROUND, YARN_PROP } from './yarn'
+import { SKY_FRAG, SKY_VERT } from './shaders'
 import { instantiateFlower, loadFlowers, type FlowerModel } from './flowers'
 import { loadGate, type LoadedGate } from './gate'
 import { loadHouses, type LoadedHouse } from './houses'
@@ -576,27 +577,9 @@ export class TownWorld {
           midColor: { value: new THREE.Color(0xc4e0f0) },
           bottomColor: { value: new THREE.Color(0xfaf0d8) },
         },
-        // 片元里按归一化高度做两段 smoothstep：-0.06～0.26 从地面暖白过渡到浅青，
-        // 0.18～0.85 再压到天顶蓝。两段故意重叠，地平线才不会出现一条色带。
-        vertexShader: `
-          varying vec3 vPos;
-          void main() {
-            vPos = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `,
-        fragmentShader: `
-          uniform vec3 topColor;
-          uniform vec3 midColor;
-          uniform vec3 bottomColor;
-          varying vec3 vPos;
-          void main() {
-            float h = normalize(vPos).y;
-            vec3 c = mix(bottomColor, midColor, smoothstep(-0.06, 0.26, h));
-            c = mix(c, topColor, smoothstep(0.18, 0.85, h));
-            gl_FragColor = vec4(c, 1.0);
-          }
-        `,
+        // GLSL 本体与「两段 smoothstep 为什么重叠」的说明都在 shaders/sky.glsl.ts
+        vertexShader: SKY_VERT,
+        fragmentShader: SKY_FRAG,
         side: THREE.BackSide,
         depthWrite: false,
       }),
