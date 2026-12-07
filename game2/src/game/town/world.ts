@@ -96,6 +96,78 @@ function plotPadMap(): THREE.Texture {
   return cachedPad
 }
 
+/*
+ * 石板 / 土 / 匾额三张纹理也一样：画布生成一次就够。
+ *
+ * 石板纹理在场景里被用了三处（村道、入户小路、入户台阶），土被用了两处
+ * （路肩、门外土路）。以前每处各画一张 256² / 128² 的画布，内容一模一样
+ * —— 多占三四份显存，还白白多跑几百万次 fillRect。纹理的随机数是固定种子，
+ * 共享同一份和各自画一张的像素结果完全相同。
+ */
+let cachedStone: THREE.Texture | null = null
+function stoneMap(): THREE.Texture {
+  if (!cachedStone) cachedStone = stoneTexture()
+  return cachedStone
+}
+
+let cachedDirt: THREE.Texture | null = null
+function dirtMap(): THREE.Texture {
+  if (!cachedDirt) cachedDirt = dirtTexture()
+  return cachedDirt
+}
+
+let cachedSign: THREE.Texture | null = null
+function signMap(): THREE.Texture {
+  if (!cachedSign) cachedSign = signTexture('毛线小镇')
+  return cachedSign
+}
+
+/**
+ * 五块设施地共用的几何体。
+ *
+ * 每块地的尺寸都是 TOWN.plotSize，形状完全一样，只有材质颜色不同
+ * （底皮按分区上色、高亮层按是否轮到你亮）。以前每块地各建 9 份几何
+ * （底板、4 根桩、4 个桩帽、6 块碎石、拾取盘），五块就是四十多份
+ * 一模一样的 BufferGeometry。几何体只读不写，共享完全安全。
+ */
+interface PlotGeo {
+  size: number
+  pad: THREE.PlaneGeometry
+  post: THREE.BoxGeometry
+  cap: THREE.BoxGeometry
+  stone: THREE.IcosahedronGeometry
+  pick: THREE.CircleGeometry
+}
+
+let cachedPlotGeo: PlotGeo | null = null
+
+function plotGeometries(size: number): PlotGeo {
+  if (cachedPlotGeo && cachedPlotGeo.size === size) return cachedPlotGeo
+
+  // 底皮：四角羽化边要落在格子外，所以比地块大半圈
+  const pad = new THREE.PlaneGeometry(size + 0.9, size + 0.9)
+  pad.rotateX(-Math.PI / 2)
+
+  // 木桩：translate 把轴心挪到桩底，摆位置时 y 直接给 0
+  const post = new THREE.BoxGeometry(0.12, 0.34, 0.12)
+  post.translate(0, 0.17, 0)
+
+  // 拾取盘：半径 2.5 比地块半宽 2.2 大一圈，点在格子外一点也能选中；
+  // 转平放在这里做一次，别再对每个 mesh 的 geometry 原地改
+  const pick = new THREE.CircleGeometry(2.5, 18)
+  pick.rotateX(-Math.PI / 2)
+
+  cachedPlotGeo = {
+    size,
+    pad,
+    post,
+    cap: new THREE.BoxGeometry(0.16, 0.05, 0.16),
+    stone: new THREE.IcosahedronGeometry(0.11, 0),
+    pick,
+  }
+  return cachedPlotGeo
+}
+
 /**
  * 铺一块水平面。tile = 一张纹理铺多少米，按世界尺度缩放 UV，
  * 这样同一张纹理铺在 3m 的小路和 41m 的草地上，颗粒大小是一样的。
@@ -447,6 +519,15 @@ export class TownWorld {
   private beaconRing!: THREE.Mesh
   private beaconMark!: THREE.Mesh
   private clock = 0
+  /**
+   * 上一次真正写进材质的高亮状态（plotId + 当前区未建地块）。
+   *
+   * 主循环每帧都调 setHighlight，但绝大多数帧玩家既没走近别的格子、
+   * 也没建东西，状态一模一样。以前每帧无条件 forEach 五块地、改
+   * 材质颜色和透明度，等于每帧白跑一遍 5×setHex + 数组 includes。
+   * 记一个字符串指纹，没变就直接返回；建成一块地时由 showBuilding 清空指纹。
+   */
+  private highlightKey = ''
 
   /**
    * 建场景。参数 scene 是渲染器那个场景，院子自己挂 root；
@@ -658,7 +739,7 @@ export class TownWorld {
 
     // 村道：一条完整的带状路面，从南门通到北头
     const roadMat = new THREE.MeshStandardMaterial({
-      map: stoneTexture(),
+      map: stoneMap(),
       color: 0xd9cfba,
       roughness: 0.95,
       metalness: 0,
@@ -678,7 +759,7 @@ export class TownWorld {
     const shoulder = new THREE.Mesh(
       ribbon(this.laneCurve, LANE_WIDTH + 1.7, 120, 2.6),
       new THREE.MeshStandardMaterial({
-        map: dirtTexture(),
+        map: dirtMap(),
         transparent: true,
         opacity: 0.55,
         roughness: 1,
@@ -694,7 +775,7 @@ export class TownWorld {
 
     // 南门外的土路：从院外一直铺到门口，跟院里的村道接上
     // 拆成变量只为织毛线：它跟村道是同一片地面，针脚必须共用同一套
-    const dirtMat = new THREE.MeshStandardMaterial({ map: dirtTexture(), color: 0xcbbfa6, roughness: 1 })
+    const dirtMat = new THREE.MeshStandardMaterial({ map: dirtMap(), color: 0xcbbfa6, roughness: 1 })
     yarnify(dirtMat, YARN_GROUND)
     this.root.add(
       flat(
@@ -828,7 +909,7 @@ export class TownWorld {
       sideMat,
       // BoxGeometry 的材质按 +X、-X、+Y、-Y、+Z、-Z 排；第五个才是朝南的正面，
       // 只给它贴字，其余五面用同一块木头色，省一张贴图也省得侧面露字。
-      new THREE.MeshStandardMaterial({ map: signTexture('毛线小镇'), roughness: 0.92 }),
+      new THREE.MeshStandardMaterial({ map: signMap(), roughness: 0.92 }),
       sideMat,
     ])
     sign.position.set(0, 2.9, hz + 0.2)
@@ -966,7 +1047,7 @@ export class TownWorld {
     // 用石板而不是土：土色一整块从上帝视角看就是「一块裸地」，
     // 跟村道同一种石头，才读得出是「通向那扇门的小路」
     const mat = new THREE.MeshStandardMaterial({
-      map: stoneTexture(),
+      map: stoneMap(),
       color: 0xcdc3ad,
       roughness: 0.95,
     })
@@ -1236,7 +1317,7 @@ export class TownWorld {
     const def = h.def
     const dx = Math.sin(def.rotY)
     const dz = Math.cos(def.rotY)
-    const mat = new THREE.MeshStandardMaterial({ map: stoneTexture(), roughness: 0.95 })
+    const mat = new THREE.MeshStandardMaterial({ map: stoneMap(), roughness: 0.95 })
     // 台阶是入户小路的一部分，同一套石头同一套针脚，别让它成了路中间那块光板
     yarnify(mat, YARN_GROUND)
     const step = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.1, 0.7), mat)
@@ -2377,16 +2458,13 @@ export class TownWorld {
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     })
-    const padGeo = new THREE.PlaneGeometry(size + 0.9, size + 0.9)
-    padGeo.rotateX(-Math.PI / 2)
-    const pad = new THREE.Mesh(padGeo, padMat)
+    const geo = plotGeometries(size)
+    const pad = new THREE.Mesh(geo.pad, padMat)
     pad.position.y = 0.016
     pad.receiveShadow = true
 
     const postMat = new THREE.MeshStandardMaterial({ color: 0xb08a60, roughness: 0.95 })
     const outline = new THREE.Group()
-    const postGeo = new THREE.BoxGeometry(0.12, 0.34, 0.12)
-    postGeo.translate(0, 0.17, 0)
     const capMat = new THREE.MeshStandardMaterial({ color: 0xe0c69c, roughness: 0.9 })
     const corner = size / 2 - 0.1
     // 四根桩各往里收 0.1m，桩脚才贴在地块边上；再往外就悬在草地上了。
@@ -2396,11 +2474,11 @@ export class TownWorld {
       [-corner, corner],
       [corner, corner],
     ].forEach(([x, z]) => {
-      const p = new THREE.Mesh(postGeo, postMat)
+      const p = new THREE.Mesh(geo.post, postMat)
       p.position.set(x ?? 0, 0, z ?? 0)
       p.castShadow = true
       outline.add(p)
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.05, 0.16), capMat)
+      const cap = new THREE.Mesh(geo.cap, capMat)
       cap.position.set(x ?? 0, 0.35, z ?? 0)
       outline.add(cap)
     })
@@ -2413,7 +2491,7 @@ export class TownWorld {
       opacity: 0,
       depthWrite: false,
     })
-    const fill = new THREE.Mesh(padGeo.clone(), fillMat)
+    const fill = new THREE.Mesh(geo.pad, fillMat)
     fill.position.y = 0.052
 
     const tuft = new THREE.Group()
@@ -2423,14 +2501,13 @@ export class TownWorld {
       metalness: 0,
       flatShading: true,
     })
-    const stoneGeo = new THREE.IcosahedronGeometry(0.11, 0)
     // 6 块碎石的位置是手写的：避开四角木桩和正中，免得挡住宿主要盖的那栋建筑。
     const spots: [number, number, number][] = [
       [-1.3, -1.0, 1.0], [1.1, -1.3, 0.85], [-1.2, 1.1, 0.9],
       [1.3, 1.2, 0.75], [0.2, -0.3, 0.8], [-0.6, 1.5, 0.7],
     ]
     spots.forEach(([x, z, s]) => {
-      const m = new THREE.Mesh(stoneGeo, stoneMat)
+      const m = new THREE.Mesh(geo.stone, stoneMat)
       m.position.set(x, 0.05 * s, z)
       m.scale.set(s, s * 0.55, s * 0.85)
       m.rotation.set(s * 0.3, x * 2.1 + z * 0.7, z * 0.2)
@@ -2441,10 +2518,9 @@ export class TownWorld {
     // 拾取盘半径 2.5，比地块半宽 2.2 大一圈：点在格子外一点也能选中；
     // opacity 0 只是看不见，射线检测照样命中，plotId 借此反查是哪块地。
     const pick = new THREE.Mesh(
-      new THREE.CircleGeometry(2.5, 18),
+      geo.pick,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
     )
-    pick.geometry.rotateX(-Math.PI / 2)
     pick.position.y = 0.07
     pick.userData.plotId = def.id
     this.pickMeshes.push(pick)
@@ -2472,8 +2548,14 @@ export class TownWorld {
    *
    * 还没轮到的那几块不完全隐藏：留一层很淡的草土印，
    * 让玩家知道「这条路后面还有几处要建」。
+   *
+   * 每帧都会被调，所以先在门口比一次指纹：状态没变就整段跳过。
    */
   setHighlight(plotId: string | null, activeIds: string[]): void {
+    const key = `${plotId ?? '-'}|${activeIds.join(',')}`
+    if (key === this.highlightKey) return
+    this.highlightKey = key
+
     this.plots.forEach((v, id) => {
       const isActive = activeIds.includes(id)
 
@@ -2511,6 +2593,9 @@ export class TownWorld {
     v.outline.visible = false
     v.fill.visible = false
     v.tuft.visible = false
+    // 高亮指纹失效：这一块的挡位从「轮到它」变成「已建成」，
+    // 下一帧 setHighlight 必须重算，不能因为 id 列表没变就跳过。
+    this.highlightKey = ''
     return g
   }
 }
