@@ -9,6 +9,7 @@
  * 摆放时由 rooms.ts 决定位置和朝向，这里只管把自己长得像回事。
  */
 import * as THREE from 'three'
+import { lcg } from './rng'
 import type { FurniId } from '../design'
 import { yarnify, yarnifyAuto, YARN_PROP } from './yarn'
 
@@ -24,20 +25,8 @@ export interface FurniPalette {
 /** 毛线色板，书脊、线球、地毯都用它，跟关卡里的线球同一套颜色 */
 const YARN = [0xdf7a6a, 0xe6b355, 0x82b06a, 0x6aa8d2, 0xc98bb8, 0xb98a6a]
 
-/**
- * 线性同余伪随机（LCG）。
- *
- * 用固定种子让书脊的宽度/颜色、线球排布每次生成都一致 ——
- * 同一件家具反复进出屋不该每次换一副长相。
- */
-function lcg(seed: number): () => number {
-  let s = seed >>> 0
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
-    return s / 4294967296
-  }
-}
-
+// 固定种子让书脊的宽度/颜色、线球排布每次生成都一致 ——
+// 同一件家具反复进出屋不该每次换一副长相（实现见 rng.ts）。
 interface MatOpts {
   rough?: number
   metal?: number

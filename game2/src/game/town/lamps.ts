@@ -13,11 +13,17 @@
  *     统一之后 `rotation.y = rot` 就能让灯头伸向路面。
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { LAMPS, LAMP_ORDER, type LampStyle } from '../design'
-import { readGltf } from './houses'
 import { yarnify, YARN_PROP } from './yarn'
+import {
+  cloneModel,
+  dressMeshes,
+  fitScale,
+  groundCenter,
+  loadLibrary,
+  readGltf,
+} from './glb-kit'
 
 import urlStreet from '@/assets/lamps/street.glb?url'
 import urlCurl from '@/assets/lamps/curl.glb?url'
@@ -91,16 +97,12 @@ export function setLampAnisotropy(n: number): void {
 }
 
 /**
- * 四款路灯逐个串行加载，理由同花坛：避免四份贴图同时解包顶高显存峰值。
+ * 四款路灯并行装载，结果按 LAMP_ORDER 排好。
+ *
+ * 跟花坛同理：线上每款一次网络往返，串行只是把延迟叠起来。
  */
 async function buildAll(): Promise<Map<LampStyle, LampModel>> {
-  const loader = new GLTFLoader()
-  loader.setMeshoptDecoder(MeshoptDecoder)
-  // 跟花坛同理：四款并行读，别把 4 次往返排成一串
-  const list = await Promise.all(LAMP_ORDER.map((style) => build(loader, style)))
-  const out = new Map<LampStyle, LampModel>()
-  LAMP_ORDER.forEach((style, i) => out.set(style, list[i]!))
-  return out
+  return loadLibrary(LAMP_ORDER, URLS, (loader, style) => build(loader, style))
 }
 
 /**
@@ -121,26 +123,19 @@ async function build(loader: GLTFLoader, style: LampStyle): Promise<LampModel> {
   inner.rotation.y = ARM_YAW[style]
   inner.updateMatrixWorld(true)
 
-  const raw = new THREE.Box3().setFromObject(inner).getSize(new THREE.Vector3())
-  const k = def.height / Math.max(0.001, raw.y)
-  inner.scale.setScalar(k)
-  inner.updateMatrixWorld(true)
+  // 按**高度**缩放（不是宽度）—— 一排灯要高矮一致
+  fitScale(inner, 'y', def.height)
 
-  // 底座中心：只取最底那一圈顶点。灯座一般是圆的，取平均就是轴心
+  // 底座中心：只取最底那一圈顶点。灯座一般是圆的，取平均就是轴心。
+  // 必须在缩放之后量 —— 尺寸跟着缩放走，先量会偏。
   const base = baseInfo(inner, def.height * 0.14)
-  const scaled = new THREE.Box3().setFromObject(inner)
-  inner.position.set(-base.x, -scaled.min.y, -base.z)
+  // 弯臂会把包围盒撑偏，轴心用底座而不是包围盒中心
+  const { size } = groundCenter(inner, base)
 
-  let tris = 0
-  inner.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (!mesh.isMesh) return
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    for (const m of mats) {
-      const std = m as THREE.MeshStandardMaterial
-      if (!std.isMeshStandardMaterial) continue
+  const { tris } = dressMeshes(inner, {
+    aniso: maxAniso,
+    withEmissive: true,
+    tune: (std) => {
       // 灯是金属+玻璃：铁件保留一点金属感，玻璃那层本来就糙，别一起搓平
       std.metalness = Math.min(std.metalness, 0.55)
       std.roughness = Math.max(std.roughness, 0.42)
@@ -155,15 +150,7 @@ async function build(loader: GLTFLoader, style: LampStyle): Promise<LampModel> {
       if (!(std.emissiveMap && std.emissiveIntensity > 0)) {
         yarnify(std, YARN_PROP)
       }
-      for (const tex of [std.map, std.emissiveMap, std.normalMap, std.roughnessMap]) {
-        if (tex) {
-          tex.anisotropy = maxAniso
-          tex.needsUpdate = true
-        }
-      }
-    }
-    const geo = mesh.geometry
-    tris += geo.index ? geo.index.count / 3 : (geo.attributes.position?.count ?? 0) / 3
+    },
   })
 
   const group = new THREE.Group()
@@ -171,8 +158,6 @@ async function build(loader: GLTFLoader, style: LampStyle): Promise<LampModel> {
   group.add(inner)
   group.updateMatrixWorld(true)
 
-  const box = new THREE.Box3().setFromObject(group)
-  const size = box.getSize(new THREE.Vector3())
   const headSpec = HEAD[style]
 
   if (import.meta.env.DEV) {
@@ -246,15 +231,5 @@ export function instantiateLamp(
   lib: Map<LampStyle, LampModel>,
   style: LampStyle,
 ): LampModel | null {
-  const src = lib.get(style)
-  if (!src) return null
-  const group = src.group.clone(true)
-  group.traverse((o) => {
-    const m = o as THREE.Mesh
-    if (m.isMesh) {
-      m.castShadow = true
-      m.receiveShadow = true
-    }
-  })
-  return { ...src, group }
+  return cloneModel(lib, style)
 }

@@ -12,6 +12,7 @@
  * 只有木地板色、墙裙色、地垫色不同 —— 按房子各自的气质配。
  */
 import * as THREE from 'three'
+import { lcg } from './rng'
 import type { FurniId, FurniSlot, HouseDef, ShelfStyle, TableStyle } from '../design'
 import { FURNI, SLOT_ORDER } from '../design'
 import { createFurni, type FurniPalette } from './furniture'
@@ -181,20 +182,8 @@ function disposeTree(o: THREE.Object3D): void {
 
 /* ------------------------------------------------------------ 木地板 */
 
-/**
- * 线性同余伪随机（LCG）。
- *
- * 用固定种子而不是 `Math.random`，是为了让每块木地板的花纹每次生成都一致 ——
- * 不然同一间屋每次进出的板子深浅都变，像换了个地板。
- */
-function lcg(seed: number): () => number {
-  let s = seed >>> 0
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
-    return s / 4294967296
-  }
-}
-
+// 固定种子而不是 `Math.random`：每块木地板的花纹每次生成都一致，
+// 不然同一间屋每次进出的板子深浅都变，像换了个地板（实现见 rng.ts）。
 /**
  * 木地板纹理：一张 512² 代表 1.4m × 1.4m，横铺 10 条 0.14m 的板。
  *

@@ -11,11 +11,17 @@
  * 在一半模型上是错的。统一转成「长边沿本地 X」，rot 的语义就固定了。
  */
 import * as THREE from 'three'
-import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import type { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { FLOWERS, FLOWER_ORDER, type FlowerStyle } from '../design'
-import { readGltf } from './houses'
 import { yarnify, YARN_PROP } from './yarn'
+import {
+  cloneModel,
+  dressMeshes,
+  fitScale,
+  groundCenter,
+  loadLibrary,
+  readGltf,
+} from './glb-kit'
 
 import urlTuft from '@/assets/flowers/tuft.glb?url'
 import urlBorder from '@/assets/flowers/border.glb?url'
@@ -55,20 +61,13 @@ export function setFlowerAnisotropy(n: number): void {
 }
 
 /**
- * 四款花坛逐个串行加载。
+ * 四款花坛并行装载，结果按 FLOWER_ORDER 排好。
  *
- * 不做 Promise.all 并发：一款一张贴图，四份同时解包会让显存峰值翻倍，
- * 而加载本来只在开场几秒，串行的代价可以忽略；日志顺序也稳定，方便对账。
+ * 并行是给线上用的：每款一张贴图、一次网络往返，串行等于把四次延迟叠起来；
+ * 贴图解码的峰值内存多出来的一点，换取首屏少等一轮。
  */
 async function buildAll(): Promise<Map<FlowerStyle, FlowerModel>> {
-  const loader = new GLTFLoader()
-  loader.setMeshoptDecoder(MeshoptDecoder)
-  // 四款并行：串行下载会把 4 次往返叠在房子后面，首屏白等一轮。
-  // Map 的插入顺序由 FLOWER_ORDER 决定，结果是 as-is，跟串行版一致。
-  const list = await Promise.all(FLOWER_ORDER.map((style) => build(loader, style)))
-  const out = new Map<FlowerStyle, FlowerModel>()
-  FLOWER_ORDER.forEach((style, i) => out.set(style, list[i]!))
-  return out
+  return loadLibrary(FLOWER_ORDER, URLS, (loader, style) => build(loader, style))
 }
 
 /**
@@ -91,49 +90,27 @@ async function build(loader: GLTFLoader, style: FlowerStyle): Promise<FlowerMode
   if (pre.z > pre.x * 1.04) inner.rotation.y = Math.PI / 2
   inner.updateMatrixWorld(true)
 
-  const raw = new THREE.Box3().setFromObject(inner).getSize(new THREE.Vector3())
-  const k = def.width / Math.max(0.001, raw.x)
-  inner.scale.setScalar(k)
-  inner.updateMatrixWorld(true)
+  // 按宽度归一：长条花坛按高度归一会横着捅出去半米
+  fitScale(inner, 'x', def.width)
+  // 底面贴地、水平居中：调用方只管 setPosition
+  const { size } = groundCenter(inner)
 
-  const scaled = new THREE.Box3().setFromObject(inner)
-  const c = scaled.getCenter(new THREE.Vector3())
-  inner.position.set(-c.x, -scaled.min.y, -c.z)
-
-  let tris = 0
-  inner.traverse((obj) => {
-    const mesh = obj as THREE.Mesh
-    if (!mesh.isMesh) return
-    mesh.castShadow = true
-    mesh.receiveShadow = true
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material]
-    for (const m of mats) {
-      const std = m as THREE.MeshStandardMaterial
-      if (!std.isMeshStandardMaterial) continue
+  const { tris } = dressMeshes(inner, {
+    aniso: maxAniso,
+    tune: (std) => {
       // 花瓣是半透明的那套参数在这个模型上没有，统一压高光就行
       std.metalness = Math.min(std.metalness, 0.02)
       std.roughness = Math.max(std.roughness, 0.82)
       std.envMapIntensity = 0.3
       // 花坛也裹一层毛线：它摆在院子正中、玩家会贴着看，光压高光还是塑料花
       yarnify(std, YARN_PROP)
-      for (const tex of [std.map, std.normalMap, std.roughnessMap]) {
-        if (tex) {
-          tex.anisotropy = maxAniso
-          tex.needsUpdate = true
-        }
-      }
-    }
-    const geo = mesh.geometry
-    tris += geo.index ? geo.index.count / 3 : (geo.attributes.position?.count ?? 0) / 3
+    },
   })
 
   const group = new THREE.Group()
   group.name = `flower-${style}`
   group.add(inner)
   group.updateMatrixWorld(true)
-
-  const box = new THREE.Box3().setFromObject(group)
-  const size = box.getSize(new THREE.Vector3())
 
   if (import.meta.env.DEV) {
     console.info(
@@ -161,15 +138,5 @@ export function instantiateFlower(
   lib: Map<FlowerStyle, FlowerModel>,
   style: FlowerStyle,
 ): FlowerModel | null {
-  const src = lib.get(style)
-  if (!src) return null
-  const group = src.group.clone(true)
-  group.traverse((o) => {
-    const m = o as THREE.Mesh
-    if (m.isMesh) {
-      m.castShadow = true
-      m.receiveShadow = true
-    }
-  })
-  return { ...src, group }
+  return cloneModel(lib, style)
 }

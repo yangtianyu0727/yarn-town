@@ -26,7 +26,6 @@ import {
   PILE_ROWS,
   TRAY_SIZE,
   YARN_COLORS,
-  gemsFor,
   starsFor,
 } from '@/game/design'
 import { PATTERN_SIZE, patternFor } from '@/game/level/patterns'
@@ -776,9 +775,6 @@ const mmss = computed(() => {
   const s = elapsed.value % 60
   return `${m}:${String(s).padStart(2, '0')}`
 })
-
-/** 通关能拿多少宝石（按三星算），按钮上做预告用，不写死数字 */
-const gemPreview = computed(() => gemsFor(levelNo.value, 3))
 </script>
 
 <template>

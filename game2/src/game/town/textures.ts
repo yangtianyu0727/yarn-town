@@ -9,21 +9,13 @@
  * 所以风格一律走「低饱和 + 大块柔斑」，避免近看单调、远看花。
  */
 import * as THREE from 'three'
+import { lcg as makeRng } from './rng'
 
-/**
- * 线性同余伪随机：`s = s * 1664525 + 1013904223 (mod 2^32)`。
- *
- * 常量取自 Numerical Recipes，乘加各一次，比 Math.random 慢不了多少，
- * 但种子固定 —— 同一个 seed 每次都画出同一片斑。纹理虽然只生成一次，
- * 这条约束也保证了将来改成按需重建时，草地不会「每刷新一次换一张脸」。
+/*
+ * 随机数用固定种子的 LCG（见 rng.ts）：同一个 seed 每次画出同一片斑。
+ * 纹理虽然只生成一次，这条约束也保证了将来改成按需重建时，
+ * 草地不会「每刷新一次换一张脸」。这里留个别名，下面几百行调用不用改名。
  */
-function makeRng(seed: number): () => number {
-  let s = seed >>> 0
-  return () => {
-    s = (Math.imul(s, 1664525) + 1013904223) >>> 0
-    return s / 4294967296
-  }
-}
 
 /** 建一张 size × size 的离屏画布；拿不到 2D 上下文直接抛错，不静默返回黑图 */
 function createCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D] {

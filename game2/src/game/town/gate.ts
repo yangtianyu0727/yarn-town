@@ -21,7 +21,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
-import { readGltf } from './houses'
+import { readGltf } from './glb-kit'
 import { yarnify, YARN_GATE } from './yarn'
 
 import urlGate from '@/assets/gate/gate.glb?url'

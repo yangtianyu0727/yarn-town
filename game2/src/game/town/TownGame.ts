@@ -122,6 +122,8 @@ const GOD_PITCH = 0.58
 const GOD_RADIUS = 38.5
 // 视点中心往 -Z 偏 1.5m：房子都在街北侧，构图重心跟着北移，南边土路留白
 const GOD_TARGET = new THREE.Vector3(0, 0, -1.5)
+/** lookAt 的上方向：俯瞰机位永远以 +Y 为上，提出来避免每帧 new */
+const UP_Y = new THREE.Vector3(0, 1, 0)
 
 /** 标准缓入缓出（三次），进出俯瞰模式用 —— 两头慢、中间快，看着不突兀 */
 function easeInOut(t: number): number {
@@ -153,6 +155,8 @@ export class TownGame {
   /** 俯瞰模式下点选地块用的射线 */
   private readonly raycaster = new THREE.Raycaster()
   private lastTime = 0
+  /** 俯瞰机位复用的一块矩阵：godPose 每帧都要算朝向，不新建 */
+  private readonly godMat = new THREE.Matrix4()
 
   /** 街上所有静态障碍（墙、房、家具）。进屋后换成 roomBoxes */
   private obstacles: AABB[] = []
@@ -171,11 +175,10 @@ export class TownGame {
    * 这样 game 只认一个函数，换存档格式也不用动这里。
    */
   private doorNeed: ((houseId: string) => number) | null = null
-  /** 屋里的家具 / 街边的装饰 / 场景花坛的款式，同样是注入进来的「当前状态」读取器 */
+  /** 屋里的家具 / 书架 / 桌子的款式，同样是注入进来的「当前状态」读取器 */
+  // 花坛与路灯不需要常驻读取器：它们的款式只在 syncBeds / syncLamps 被调用时
+  // 现取一次，取完就能扔，留着字段只是多一处可能过期、没人读的状态。
   private furniState: (() => Record<string, FurniId>) | null = null
-  private decorState: (() => Record<string, DecorPlacement>) | null = null
-  private bedState: (() => Record<string, FlowerStyle>) | null = null
-  private lampState: (() => Record<string, LampStyle>) | null = null
   private shelfState: (() => Record<string, ShelfStyle>) | null = null
   private tableState: (() => Record<string, TableStyle>) | null = null
   /** 站在哪处空花池旁边（null = 不在） */
@@ -523,16 +526,22 @@ export class TownGame {
    * 手写欧拉在仰角接近 ±90° 时会出万向锁，虽然 0.58 rad 碰不到，
    * 但哪天要改成俯视 90° 就得重写一遍。
    */
-  private godPose(): { pos: THREE.Vector3; quat: THREE.Quaternion } {
+  /**
+   * 俯瞰机位：写进调用方给的 pos / quat，不新建对象。
+   *
+   * 俯瞰模式下每帧都要算一次，以前一帧要 new 位置、矩阵、上方向、四元数
+   * 四五个对象；现在只借两块 scratch。进 god 的那一下要冻结起点，
+   * 调用方自己 new 一对新的传进来就行。
+   */
+  private godPose(pos: THREE.Vector3, quat: THREE.Quaternion): void {
     const cp = Math.cos(GOD_PITCH)
-    const pos = new THREE.Vector3(
+    pos.set(
       Math.sin(this.godYaw) * cp * GOD_RADIUS,
       Math.sin(GOD_PITCH) * GOD_RADIUS,
       Math.cos(this.godYaw) * cp * GOD_RADIUS,
     )
-    const m = new THREE.Matrix4()
-    m.lookAt(pos, GOD_TARGET, new THREE.Vector3(0, 1, 0))
-    return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(m) }
+    this.godMat.lookAt(pos, GOD_TARGET, UP_Y)
+    quat.setFromRotationMatrix(this.godMat)
   }
 
   /**
@@ -566,8 +575,11 @@ export class TownGame {
     this.nearPlot = null
     this.cb.onNearPlot?.(null)
     if (document.pointerLockElement) document.exitPointerLock()
-    const pose = this.godPose()
-    this.startTransition(pose.pos, pose.quat, 1.15, () => {
+    // 过渡的起点要冻结，这里必须新建一对，不能借 godPose 的 scratch
+    const pos = new THREE.Vector3()
+    const quat = new THREE.Quaternion()
+    this.godPose(pos, quat)
+    this.startTransition(pos, quat, 1.15, () => {
       this.cb.onModeChange?.('god')
     })
   }
@@ -708,9 +720,6 @@ export class TownGame {
     tables: () => Record<string, TableStyle>,
   ): void {
     this.furniState = furni
-    this.decorState = decor
-    this.bedState = beds
-    this.lampState = lamps
     this.shelfState = shelves
     this.tableState = tables
     // 款式要先灌进去，再摆家具 —— 不然第一帧的书架 / 桌子用的是兜底款
@@ -973,9 +982,8 @@ export class TownGame {
           this.detectPicks()
         }
       } else {
-        const pose = this.godPose()
-        this.camera.position.copy(pose.pos)
-        this.camera.quaternion.copy(pose.quat)
+        // 直接写进相机，不新建向量：俯瞰模式下这条每帧都跑
+        this.godPose(this.camera.position, this.camera.quaternion)
       }
     }
 

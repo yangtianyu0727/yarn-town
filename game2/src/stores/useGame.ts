@@ -29,10 +29,8 @@ import {
   LAMP_ORDER,
   LAMP_SWAP,
   PLOTS,
-  SHELVES,
   SHELF_ORDER,
   SHELF_SWAP,
-  TABLES,
   TABLE_ORDER,
   TABLE_SWAP,
   PLOT_BY_ID,
@@ -122,6 +120,45 @@ function sanitizeStyles<T extends string>(raw: unknown, order: readonly T[]): Re
 }
 
 /**
+ * 从一条老存档记录里挑款式：认识就用，不认识（或者根本没有）用第一款。
+ *
+ * v2 档的装饰记录是字符串、v3 起是 `{ kind, style }`，两种都要认。
+ * 花坛和路灯各有一份同样的判断，收在这里。
+ */
+/** 装饰记录里带的款式：v1 是纯字符串（没有款式），v2 起才有 `style` 字段 */
+function styleOf(val: DecorPlacement | DecorKind | undefined): unknown {
+  return typeof val === 'object' && val ? val.style : null
+}
+
+function pickStyle<T extends string>(raw: unknown, order: readonly T[]): T {
+  return typeof raw === 'string' && (order as readonly string[]).includes(raw)
+    ? (raw as T)
+    : order[0]!
+}
+
+/**
+ * 读出「每间屋的某件大件是哪一款」，顺手给老档补上默认款。
+ *
+ * 书架和桌子共用这段：老档里家具位明明摆着 `shelf` / `tableSet`，
+ * 却没有款式记录 —— 不按这些位补一款，玩家一进屋会发现那件家具凭空没了。
+ * 已经记过款式的屋不动，玩家自己换的款不能被老档逻辑覆盖。
+ */
+function initFurniStyles<T extends string>(
+  saved: SaveData | null,
+  raw: unknown,
+  order: readonly T[],
+  furniIds: readonly FurniId[],
+): Record<string, T> {
+  const out = sanitizeStyles(raw, order)
+  for (const [key, id] of Object.entries(saved?.furni ?? {})) {
+    if (!furniIds.includes(id)) continue
+    const houseId = key.split(':')[0] ?? ''
+    if (houseId && !out[houseId]) out[houseId] = order[0]!
+  }
+  return out
+}
+
+/**
  * 读出「每间屋的书架是哪一款」，顺手给老档补上默认款。
  *
  * v3 及更早的存档里书架还是程序化那一款，没有款式记录 —— 但家具位里
@@ -129,13 +166,7 @@ function sanitizeStyles<T extends string>(raw: unknown, order: readonly T[]): Re
  * 会发现书架凭空没了（屋内家具位还是「书架」，却没有模型可摆）。
  */
 function initShelves(saved: SaveData | null): Record<string, ShelfStyle> {
-  const out = sanitizeStyles(saved?.shelves, SHELF_ORDER)
-  for (const [key, id] of Object.entries(saved?.furni ?? {})) {
-    if (id !== 'shelf') continue
-    const houseId = key.split(':')[0] ?? ''
-    if (houseId && !out[houseId]) out[houseId] = SHELF_ORDER[0]!
-  }
-  return out
+  return initFurniStyles(saved, saved?.shelves, SHELF_ORDER, ['shelf'])
 }
 
 /**
@@ -160,13 +191,7 @@ function migrateFurni(raw: Record<string, FurniId> | undefined): Record<string, 
  * 但那时候没有款式记录 —— 不补的话进屋会发现桌子位置空着。
  */
 function initTables(saved: SaveData | null): Record<string, TableStyle> {
-  const out = sanitizeStyles(saved?.tables, TABLE_ORDER)
-  for (const [key, id] of Object.entries(saved?.furni ?? {})) {
-    if (id !== 'table' && id !== 'tableSet' && id !== 'longSet') continue
-    const houseId = key.split(':')[0] ?? ''
-    if (houseId && !out[houseId]) out[houseId] = TABLE_ORDER[0]!
-  }
-  return out
+  return initFurniStyles(saved, saved?.tables, TABLE_ORDER, ['table', 'tableSet', 'longSet'])
 }
 
 /**
@@ -199,12 +224,7 @@ function migrateDecor(
       }
       // v2 档里的灯是程序化的、没有款式 —— 统一记成第一款，
       // 之后玩家自己换；不写进存档的话下次启动又会飘回默认款
-      const raw = typeof val === 'object' && val ? val.style : null
-      const style =
-        typeof raw === 'string' && (LAMP_ORDER as string[]).includes(raw)
-          ? (raw as LampStyle)
-          : LAMP_ORDER[0]!
-      map[id] = { kind: 'lamp', style }
+      map[id] = { kind: 'lamp', style: pickStyle(styleOf(val), LAMP_ORDER) }
       continue
     }
 
@@ -213,12 +233,7 @@ function migrateDecor(
       refund += DECOR.flower.price
       continue
     }
-    const raw = typeof val === 'object' && val ? val.style : null
-    const style =
-      typeof raw === 'string' && (FLOWER_ORDER as string[]).includes(raw)
-        ? (raw as FlowerStyle)
-        : FLOWER_ORDER[0]!
-    map[id] = { kind: 'flower', style }
+    map[id] = { kind: 'flower', style: pickStyle(styleOf(val), FLOWER_ORDER) }
   }
   return { map, refund }
 }
@@ -323,37 +338,36 @@ export const useGame = defineStore('game', () => {
   const cleared = computed(() => Math.max(0, level.value - 1))
 
   /**
-   * 把场景现算出来的默认款式收进存档。
+   * 把场景现算出来的默认款式收进存档（花坛 / 路灯共用）。
    *
    * 只在「存档里还没有这一处」时才写，已经有的以存档为准 ——
    * 玩家花 5 颗宝石换过的款式不能被启动算法覆盖掉。
    * 反过来，存档里多出来的 key（场景改过、那一处没了）要丢掉。
    */
-  function adoptBeds(map: Record<string, FlowerStyle>): void {
+  function adoptStyles<T extends string>(
+    target: { value: Record<string, T> },
+    map: Record<string, T>,
+  ): void {
     let changed = false
-    const next: Record<string, FlowerStyle> = {}
+    const next: Record<string, T> = {}
     for (const [id, style] of Object.entries(map)) {
-      const kept = beds.value[id]
+      const kept = target.value[id]
       next[id] = kept ?? style
       if (!kept) changed = true
     }
-    if (!changed && Object.keys(beds.value).length !== Object.keys(next).length) changed = true
+    if (!changed && Object.keys(target.value).length !== Object.keys(next).length) changed = true
     if (!changed) return
-    beds.value = next
+    target.value = next
   }
 
-  /** 街边那几盏灯同理：第一帧把现算的结果收进存档，之后以存档为准 */
+  /** 花坛：第一帧把场景现算的结果收进存档，之后以存档为准 */
+  function adoptBeds(map: Record<string, FlowerStyle>): void {
+    adoptStyles(beds, map)
+  }
+
+  /** 街边那几盏灯同理 */
   function adoptLamps(map: Record<string, LampStyle>): void {
-    let changed = false
-    const next: Record<string, LampStyle> = {}
-    for (const [id, style] of Object.entries(map)) {
-      const kept = lamps.value[id]
-      next[id] = kept ?? style
-      if (!kept) changed = true
-    }
-    if (!changed && Object.keys(lamps.value).length !== Object.keys(next).length) changed = true
-    if (!changed) return
-    lamps.value = next
+    adoptStyles(lamps, map)
   }
 
   /**

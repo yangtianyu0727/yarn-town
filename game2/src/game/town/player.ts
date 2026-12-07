@@ -79,6 +79,15 @@ export class Player {
   private velocity = new THREE.Vector3()
   private bob = 0
   private readonly euler = new THREE.Euler(0, 0, 0, 'YXZ')
+  /**
+   * 每帧复用的两个暂存向量。
+   *
+   * update() 一帧要算「期望速度」和「下一帧位置」，以前每帧 new 两个 Vector3，
+   * 一分钟就是 7200 个短命对象，GC 一到镜头就顿一下。复用之后这两个
+   * 只在这里读写，不传出去 —— 注意别把 `next` 的引用存到别处。
+   */
+  private readonly wish = new THREE.Vector3()
+  private readonly next = new THREE.Vector3()
 
   /**
    * 鼠标位移 → 视角。dx / dy 是这一帧的 movementX / movementY（像素）。
@@ -106,7 +115,7 @@ export class Player {
 
     // 朝向约定：yaw=0 时面朝 -Z，所以「前进」是 (-sinY, -cosY)，
     // 「右」是 (cosY, -sinY)。四个键就是这两个基向量的加减组合。
-    const wish = new THREE.Vector3()
+    const wish = this.wish.set(0, 0, 0)
     if (keys.has('w') || keys.has('arrowup')) wish.set(wish.x - sinY, 0, wish.z - cosY)
     if (keys.has('s') || keys.has('arrowdown')) wish.set(wish.x + sinY, 0, wish.z + cosY)
     if (keys.has('d') || keys.has('arrowright')) wish.set(wish.x + cosY, 0, wish.z - sinY)
@@ -125,8 +134,8 @@ export class Player {
     // 残速小于 2cm/s 直接归零，否则镜头会一直有肉眼可见的微漂
     if (this.velocity.lengthSq() < 0.0004) this.velocity.set(0, 0, 0)
 
-    // 先在克隆上算新位置，全部处理完再一次性写回 —— 中途失败不会污染 position
-    const next = this.position.clone().addScaledVector(this.velocity, dt)
+    // 先在暂存向量上算新位置，全部处理完再一次性写回 —— 中途失败不会污染 position
+    const next = this.next.copy(this.position).addScaledVector(this.velocity, dt)
     // 世界边界：北东西三面就是院墙，南面留一段院外的土路可以站人
     next.x = Math.max(-TOWN.halfX, Math.min(TOWN.halfX, next.x))
     next.z = Math.max(-TOWN.halfZ, Math.min(GATE.outsideZ, next.z))
