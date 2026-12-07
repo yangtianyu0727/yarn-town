@@ -57,14 +57,14 @@ import { RUN_SPEED, WALK_SPEED } from './player'
  *
  * 唯一能腾出来的空间是「往下蹲一点」：髋每降 1cm，脚就能多挪出去约 5cm
  * （因为够得着的范围是个球面，垂直方向省下来的长度全给水平方向）。
- * 取蹲 4.5cm，脚就能以髋为心、前后各挪约 0.16m —— 见下面的 measureReach。
+ * 取蹲 4.5cm，脚就能以髋为心、前后各挪约 0.17m —— 见下面的 measureReach。
  *
- * 于是支撑相（脚钉在地上不动）身体正好走过 2×0.16 = 0.32m，而支撑相占一个
+ * 于是支撑相（脚钉在地上不动）身体正好走过 2×0.17 = 0.34m，而支撑相占一个
  * **步周期**的 duty，一个周期是两步 —— 所以：
  *
  *     一步 = stepReach / duty        步频 = 速度 / 一步
  *
- * 走路 duty 0.55 → 一步 0.30m、1.15m/s 时步频 3.8 步/秒。
+ * 走路 duty 0.55 → 一步 0.32m、1.15m/s 时步频 3.6 步/秒。
  * 这个步频比真人快，但这副身子只有 0.325m 的腿（占身高 28%，真人是一半），
  * 想让脚一点不滑，就只能靠步频换。速度再往上就会落到「跑」那一档：duty 收到
  * 0.31，出现 37% 的腾空，步频 4.2 —— 那是几何允许的唯一解，不是参数没调好。
@@ -393,6 +393,7 @@ export class Avatar {
     }
     const legs = [pick(-1), pick(1)].filter((l): l is LegData => l !== null)
     this.legs = legs.length === 2 ? legs : null
+    if (legs.length === 2) this.squareHips(legs)
     this.stepReach = legs.length === 2 ? this.measureReach(legs[0]!) : 0.13
 
     this.group.position.copy(keepPos)
@@ -402,9 +403,40 @@ export class Avatar {
   }
 
   /**
+   * 把两条腿摆正 —— 角色「胯是正的」只有这一个来源。
+   *
+   * 这份模型是手工摆出来的绑定姿态，两条腿**本来就不对称**：量出来左踝在
+   * 髋外侧 6.4cm、右踝内收到几乎踩在中线上（离中线只剩 2.1cm），膝盖也跟着
+   * 一外一内。于是髋连线明明是平的，从正面看整个人却是扭的；走起来两条腿
+   * 各按各的偏心基准摆，摆动相再把偏的那侧放大一遍，就是「走路都是歪的」。
+   *
+   * 所以不继承模型那套站姿，从**髋**重新给：两脚落到髋正下方 ± stance、
+   * 前后齐平、等高。0.9 是让脚略窄于髋 —— 真人站着都这样，正好齐宽会像立正。
+   * 改的是 LegData（IK 的目标），不动绑定姿态：骨骼旋转由 IK 每帧覆盖，
+   * 蒙皮自然跟着腿走，模型文件本身一个字节没改。
+   */
+  private squareHips(legs: LegData[]): void {
+    const a = legs[0]!
+    const b = legs[1]!
+    const midX = (a.hipX + b.hipX) / 2
+    const halfHip = Math.abs(a.hipX - b.hipX) / 2
+    const stance = halfHip * 1.1
+    const hipZ = (a.hipZ + b.hipZ) / 2
+    const footZ = (a.footZ + b.footZ) / 2
+    const ankleY = (a.ankleY + b.ankleY) / 2
+    for (const leg of legs) {
+      leg.hipX = midX + leg.side * halfHip
+      leg.hipZ = hipZ
+      leg.footX = midX + leg.side * stance
+      leg.footZ = footZ
+      leg.ankleY = ankleY
+    }
+  }
+
+  /**
    * 脚从髋正下方能挪出去多远（米）—— 步幅的上限就是它。
    *
-   * 够得着的范围是以髋为心、半径 = 骨长的球面。垂直方向省下来的（蹲的 2.6cm）
+   * 够得着的范围是以髋为心、半径 = 骨长的球面。垂直方向省下来的（蹲的 4.5cm）
    * 全都能换成水平方向，所以这里是一个勾股：水平余量 = √(骨长² − 竖直² − 横向²)。
    * 横向那项是角色本身的站距（踝比髋外侧 6cm），挪不掉。
    *
@@ -495,12 +527,13 @@ export class Avatar {
        重新算起，不然误差会一帧帧累积，腿会自己慢慢转歪 */
     if (this.legs) {
       this.resetLegs()
-      if (w > 0.02) {
-        // 髋关节的世界坐标依赖 body 的位移和朝向，先刷一遍矩阵再读
-        this.group.updateMatrixWorld(true)
-        for (const leg of this.legs) {
-          this.stepLeg(leg, leg.side < 0 ? pL : pR, duty, lift, w)
-        }
+      // 髋关节的世界坐标依赖 body 的位移和朝向，先刷一遍矩阵再读
+      this.group.updateMatrixWorld(true)
+      /* w = 0 也要走这一遍：站立时目标就是「摆正后的站姿」（stepLeg 里
+         w<1 那一段会把脚收到 tRestFoot）。不跑的话，人一停下来就退回模型
+         那个歪着的绑定姿态 —— 站着和走着是两套胯。 */
+      for (const leg of this.legs) {
+        this.stepLeg(leg, leg.side < 0 ? pL : pR, duty, lift, w)
       }
     }
 
