@@ -1,11 +1,26 @@
 /**
- * 玩家角色：一只会走路的线团娃娃。
+ * 玩家角色：从「人物.fbx」转出来的那个丸子头小女孩。
  *
  * 第一人称时玩家是个看不见的视点，改第三人称就得先有一个身体。
  * 这个文件只管「长什么样、怎么动」，不含任何相机或输入逻辑 ——
  * 位置和朝向由 Player 算好，每帧从这里读一下就行。
  *
- * 尺寸的由来：1.18m 高，比 2.05m 的门洞矮一大截。这不是随手定的 ——
+ * 模型来源与处理（源文件在 E:/2025-2026第二学期/角色绑定/…/人物.fbx）：
+ *   ① FBX 3.9MB 直接内联会把单文件版顶到 17MB，所以在浏览器里用
+ *      FBXLoader + GLTFExporter 转了一次 GLB，顶点焊接 43536 → 29185；
+ *   ② 材质只有一个 aiStandardSurface1，BaseColor 是 4096² 的 PNG，
+ *      缩到 1024 转 JPEG（988KB → 110KB）再塞回 GLB；
+ *   ③ 原文件带 234 根骨骼，其中 144 根是 Advanced Skeleton 的 IK/FK 控制器，
+ *      只留下蒙皮真正用到的 90 根；
+ *   ④ gltfpack 量化一遍，最终 930KB。
+ * 转换脚本没有入库（一次性），这份 GLB 就是成品。
+ *
+ * 为什么不用模型自带的 Take 001：
+ * 那段 20 秒动画的 187 条 track 全是 Maya 里 FK/IK 控制器的通道，
+ * 靠约束驱动，three 读 FBX 时不跑约束 —— 采样过，5 秒时 234 根骨骼一根没动。
+ * 所以走路动画和原来的程序化小人一样，是代码直接摆骨骼摆出来的。
+ *
+ * 尺寸：模型原始 112 单位高，按 1.18m 归一化。这不是随手定的 ——
  * 原来的眼高 1.25m 就是按「小孩站在门口、门显得高大」这个绘本比例
  * 调出来的（见 player.ts 里 eyeHeight 的注释），角色必须延续同一套比例，
  * 不然切成第三人称的一瞬间，整个世界会显得矮一截。
@@ -17,24 +32,23 @@
  * 治愈风的斜俯视角下，几乎看不出它是假的，代价是零。
  */
 import * as THREE from 'three'
-import { yarnify, YARN_PROP } from './yarn'
+import urlGirl from '@/assets/avatar/girl.glb?url'
+import { makeLoader, readGltf } from './glb-kit'
+
+/** 步频：2.7 m/s 时约 6.2 rad/s ≈ 每秒一步多，和原来的镜头起伏同一套手感 */
+const FREQ = 6.2
 
 /**
- * 站立总高 1.18m（头顶 = 头心 0.96 + 头半径 0.2 × 0.96 扁比）。
- * 下面所有尺寸都是照着这个总高配的，改一处就要连带核对其余几处。
+ * 各关节的摆幅。
+ *
+ * 模型的骨骼是 Maya 那套 joint orient，局部轴不是「X 前后、Y 上下」的直觉约定。
+ * 实测（把骨骼转 0.6 rad 看踝关节世界坐标移动）：大腿和膝盖的**前后**摆
+ * 走的是局部 Z 轴，Y 轴是左右张开，X 轴几乎是纯扭转 —— 所以下面迈步都用 z。
  */
-/** 髋关节高度：腿从这里往下摆 */
-const HIP = 0.3
-/** 肩关节高度 */
-const SHOULDER = 0.72
-/** 头半径。头身比约 1 : 2.8，大圆头是绘本感的关键 */
-const HEAD_R = 0.2
-
-/** 主体奶白、围巾暖橘、线球浅驼。三个颜色，别再加 —— 小镇本身已经很花了 */
-const C_BODY = 0xf7f0e4
-const C_SCARF = 0xd4764f
-const C_BALL = 0xe0b070
-const C_EYE = 0x3a2b20
+const HIP_SWING = 0.42
+const KNEE_BEND = 0.62
+const ARM_SWING = 0.34
+const ARM_OUT = 0.1
 
 /**
  * 脚下的软圆影：64px 的径向渐变，中心不透明、边缘全透明。
@@ -58,30 +72,24 @@ function shadowTexture(): THREE.Texture {
   return new THREE.CanvasTexture(c)
 }
 
-/** 一个关节：绕枢轴转，网格挂在枢轴下方（几何体自己不用改锚点） */
-interface Limb {
-  pivot: THREE.Group
-  mesh: THREE.Mesh
-}
-
 export class Avatar {
   /** 根节点。position 是**脚底**（y = 地面），rotation.y = 朝向 */
   readonly group = new THREE.Group()
-  /** 身体子树：走路时整体上下弹、左右侧倾，腿和臂另算 */
+  /** 身体子树：走路时整体上下弹，模型挂在这上面 */
   private readonly body = new THREE.Group()
-  private readonly legL: Limb
-  private readonly legR: Limb
-  private readonly armL: Limb
-  private readonly armR: Limb
-  private readonly torso: THREE.Mesh
-  private readonly head: THREE.Mesh
-  private readonly scarf: THREE.Mesh
-  private readonly ball: THREE.Mesh
   private readonly shadow: THREE.Mesh
-  /** 所有要跟着淡出的材质（影子单独算，它有自己的透明度） */
+  /** GLB 装好之前 update 照跑，等它出现就自动开始动 */
+  readonly ready: Promise<void>
+
+  private model: THREE.Object3D | null = null
+  /** 骨骼按名字索引；同名只可能有一根，名字全来自 Maya 那套命名 */
+  private readonly bones = new Map<string, THREE.Bone>()
+  /** 每根骨骼的绑定姿态，摆动画时都在这个基础上加减，绝不直接覆写 */
+  private readonly rest = new Map<string, THREE.Euler>()
+  /** 要跟着淡出的材质。GLB 里只有一个，但接口按多个写 */
   private readonly mats: THREE.MeshStandardMaterial[] = []
 
-  /** 步频相位。走多快摆多快，跟 player.bob 用的是同一套系数 */
+  /** 步频相位 */
   private phase = 0
   /** 呼吸用的真时间，站着不动也走 */
   private time = 0
@@ -94,69 +102,6 @@ export class Avatar {
     this.group.name = 'avatar'
     this.group.add(this.body)
 
-    // 三份材质：主体、围巾、线球。它们**不能**和镇上的材质共用 ——
-    // 淡出要改 opacity，共用会把整条街一起改透明。
-    const bodyMat = this.ownMat(C_BODY, 0.86, 0.02)
-    const scarfMat = this.ownMat(C_SCARF, 0.92, 0.01)
-    const ballMat = this.ownMat(C_BALL, 0.9, 0.01)
-    const eyeMat = new THREE.MeshStandardMaterial({ color: C_EYE, roughness: 0.5 })
-
-    /* 躯干：胶囊，下端 0.30、上端 0.86 —— 上端要塞进头里 10cm，
-       不然围巾下面会露出一圈「断头」的缝 */
-    const torsoGeo = new THREE.CapsuleGeometry(0.185, 0.22, 6, 18)
-    this.torso = new THREE.Mesh(torsoGeo, bodyMat)
-    this.torso.position.y = HIP + 0.28
-    this.torso.castShadow = false
-    this.body.add(this.torso)
-
-    /* 头：稍扁的球，像一颗线团 */
-    const headGeo = new THREE.SphereGeometry(HEAD_R, 24, 18)
-    this.head = new THREE.Mesh(headGeo, bodyMat)
-    this.head.position.y = 0.96
-    this.head.scale.set(1, 0.96, 1)
-    this.body.add(this.head)
-
-    /* 两只眼睛：两个小球，朝 -Z（和全镇的朝向约定一致） */
-    const eyeGeo = new THREE.SphereGeometry(0.019, 10, 8)
-    for (const sx of [-1, 1]) {
-      const eye = new THREE.Mesh(eyeGeo, eyeMat)
-      eye.position.set(sx * 0.068, 0.99, -0.176)
-      this.head.add(eye)
-    }
-
-    /* 围巾：一个横放的圆环，卡在脖子上，是角色身上唯一的彩色 */
-    const scarfGeo = new THREE.TorusGeometry(0.155, 0.042, 6, 18)
-    scarfGeo.rotateX(Math.PI / 2)
-    this.scarf = new THREE.Mesh(scarfGeo, scarfMat)
-    this.scarf.position.y = 0.775
-    this.body.add(this.scarf)
-
-    /* 线球挂件：系在背后的腰侧，呼应「缠毛线」这件事 */
-    const ballGeo = new THREE.SphereGeometry(0.085, 16, 12)
-    this.ball = new THREE.Mesh(ballGeo, ballMat)
-    this.ball.position.set(0.14, 0.42, 0.17)
-    this.body.add(this.ball)
-
-    /* 四肢：枢轴在关节处，网格整体下移半个长度 —— 转枢轴就是绕着关节摆 */
-    const legGeo = new THREE.CapsuleGeometry(0.062, 0.176, 4, 12)
-    const armGeo = new THREE.CapsuleGeometry(0.052, 0.14, 4, 12)
-    this.legL = this.limb(legGeo, bodyMat, -0.1, HIP, -0.15)
-    this.legR = this.limb(legGeo, bodyMat, 0.1, HIP, -0.15)
-    this.armL = this.limb(armGeo, bodyMat, -0.2, SHOULDER, -0.12)
-    this.armR = this.limb(armGeo, bodyMat, 0.2, SHOULDER, -0.12)
-
-    /* 脚：两个压扁的小球，跟着腿一起摆，落地才有「踩」的感觉 */
-    const footGeo = new THREE.SphereGeometry(0.075, 12, 8)
-    for (const [limb, sx] of [
-      [this.legL, -1],
-      [this.legR, 1],
-    ] as [Limb, number][]) {
-      const foot = new THREE.Mesh(footGeo, bodyMat)
-      foot.position.set(sx * 0.014, -0.32, -0.03)
-      foot.scale.set(1, 0.55, 1.35)
-      limb.pivot.add(foot)
-    }
-
     /* 脚底软影：不投影，纯贴片。深度写关闭 + 偏移，压在草地/石板上不闪面 */
     const shadowMat = new THREE.MeshBasicMaterial({
       map: shadowTexture(),
@@ -167,48 +112,63 @@ export class Avatar {
       polygonOffset: true,
       polygonOffsetFactor: -2,
     })
-    const shadowGeo = new THREE.CircleGeometry(0.5, 24)
+    const shadowGeo = new THREE.CircleGeometry(0.42, 24)
     shadowGeo.rotateX(-Math.PI / 2)
     this.shadow = new THREE.Mesh(shadowGeo, shadowMat)
     this.shadow.position.y = 0.015
     this.group.add(this.shadow)
+
+    this.ready = this.build().catch((err) => {
+      // 角色是装饰性的：读失败就退回「只有一团影子」，不该让整局游戏挂掉
+      console.warn('[avatar] 模型装载失败', err)
+    })
+  }
+
+  private async build(): Promise<void> {
+    const gltf = await readGltf(makeLoader(), urlGirl)
+    const root = gltf.scene
+    root.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        // 角色不进阴影通道（见文件头），视锥也别剔 —— 蒙皮包围盒不随骨骼更新，
+        // 走到墙角被剔掉会整只消失
+        o.castShadow = false
+        o.receiveShadow = false
+        o.frustumCulled = false
+        const list = Array.isArray(o.material) ? o.material : [o.material]
+        for (const raw of list) {
+          const m = raw as THREE.MeshStandardMaterial
+          // 始终留在透明队列：淡出只改 opacity，不用在运行中切 transparent
+          // （那次切换要重新编译材质，走路贴墙时会顿一下）
+          m.transparent = true
+          m.opacity = 1
+          // 原模型是 Arnold 的 PBR，太亮；压到布料的粗糙度才和镇上的毛线
+          // 在同一个光照下不打架
+          m.roughness = 0.84
+          m.metalness = 0
+          if (m.map) m.map.anisotropy = 4
+          this.mats.push(m)
+        }
+      }
+      if (o instanceof THREE.Bone) {
+        this.bones.set(o.name, o)
+        this.rest.set(o.name, o.rotation.clone())
+      }
+    })
+    this.body.add(root)
+    this.model = root
   }
 
   /**
-   * 造一份只属于角色的材质。
+   * 在某根骨骼的绑定姿态上叠加一个欧拉增量。
    *
-   * 针脚用道具档（34 针/米）：角色只有 1.18m 高，房子是 26–30 针/米，
-   * 同样密度放在小人身上会显得粗；34 针刚好让近看是毛线、远看是一个色块。
+   * 找不到就静默跳过 —— 骨骼名是外部资产的约定，哪天换个模型也只丢一个关节，
+   * 不该整只角色不动。
    */
-  private ownMat(color: number, roughness: number, metalness: number): THREE.MeshStandardMaterial {
-    const m = new THREE.MeshStandardMaterial({
-      color,
-      roughness,
-      metalness,
-      // 始终留在透明队列：淡出只改 opacity，不用在运行中切 transparent
-      // （那次切换要重新编译材质，走路贴墙时会顿一下）
-      transparent: true,
-    })
-    yarnify(m, YARN_PROP)
-    this.mats.push(m)
-    return m
-  }
-
-  private limb(
-    geo: THREE.BufferGeometry,
-    mat: THREE.Material,
-    x: number,
-    y: number,
-    meshY: number,
-  ): Limb {
-    const pivot = new THREE.Group()
-    pivot.position.set(x, y, 0)
-    const mesh = new THREE.Mesh(geo, mat)
-    mesh.position.y = meshY
-    mesh.castShadow = false
-    pivot.add(mesh)
-    this.body.add(pivot)
-    return { pivot, mesh }
+  private pose(name: string, x: number, y: number, z: number): void {
+    const bone = this.bones.get(name)
+    const rest = this.rest.get(name)
+    if (!bone || !rest) return
+    bone.rotation.set(rest.x + x, rest.y + y, rest.z + z)
   }
 
   /**
@@ -220,26 +180,31 @@ export class Avatar {
   update(dt: number, speed01: number): void {
     const moving = Math.min(1, Math.max(0, speed01))
     this.time += dt
-    // 2.7 m/s 时相位约 6.5 rad/s ≈ 每秒一步多，和原来的镜头起伏同一套手感
-    this.phase += dt * 6.5 * moving
+    this.phase += dt * FREQ * moving
 
     const swing = Math.sin(this.phase)
-    // 腿反相摆，臂与同侧腿反相 —— 这一条就能读成「在走路」
-    this.legL.pivot.rotation.x = swing * 0.42 * moving
-    this.legR.pivot.rotation.x = -swing * 0.42 * moving
-    this.armL.pivot.rotation.x = -swing * 0.32 * moving
-    this.armR.pivot.rotation.x = swing * 0.32 * moving
-    // 站着时手臂微微张开，不然贴着身体像两根棍
-    this.armL.pivot.rotation.z = 0.07 + 0.04 * moving
-    this.armR.pivot.rotation.z = -0.07 - 0.04 * moving
 
-    // 身体：走路时每半步上下弹一次、左右轻摆；站着时只剩呼吸
-    this.body.position.y = Math.abs(Math.sin(this.phase)) * 0.028 * moving
-    this.body.rotation.z = swing * 0.035 * moving
-    const breath = 1 + Math.sin(this.time * 0.9) * 0.008 * (1 - moving)
-    this.torso.scale.set(breath, 1, breath)
-    // 头比身体慢半拍，转身和走动时有点「跟不上」的松弛感
-    this.head.rotation.z = -swing * 0.02 * moving
+    /* 腿反相摆，臂与同侧腿反相 —— 这一条就能读成「在走路」。
+       膝盖只往后弯（小腿不能反折），所以取「后摆那条腿」的正值 */
+    this.pose('Hip_L', 0, 0, swing * HIP_SWING * moving)
+    this.pose('Hip_R', 0, 0, -swing * HIP_SWING * moving)
+    this.pose('Knee_L', 0, 0, -Math.max(0, -swing) * KNEE_BEND * moving)
+    this.pose('Knee_R', 0, 0, -Math.max(0, swing) * KNEE_BEND * moving)
+
+    /* 手臂：肩关节的前后轴是局部 X（实测），z 是外张。
+       站着时也留一点外张，不然阔腿裤两侧会穿模 */
+    const out = ARM_OUT + 0.03 * moving
+    this.pose('Shoulder_L', -swing * ARM_SWING * moving, 0, out)
+    this.pose('Shoulder_R', swing * ARM_SWING * moving, 0, -out)
+
+    /* 躯干：走动时上身轻微反向扭一点，重心才不像一根杆子。
+       站立时换成幅度更小的呼吸，配合下面的整体起伏 */
+    const breath = Math.sin(this.time * 0.9)
+    this.pose('Spine1_M', breath * 0.012 * (1 - moving), 0, -swing * 0.04 * moving)
+
+    // 身体上下弹：每半步一次，落地那下最重
+    this.body.position.y =
+      Math.abs(Math.sin(this.phase)) * 0.03 * moving + breath * 0.004 * (1 - moving)
 
     // 影子贴着脚底：group.y 已经是地面标高（室内地板会抬 5cm），
     // 所以这里只用固定的 1.5cm 抬起来防闪面
