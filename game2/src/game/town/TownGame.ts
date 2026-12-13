@@ -26,6 +26,7 @@ import { setShelfAnisotropy } from './shelves'
 import { setTableAnisotropy } from './tables'
 import { Player, type AABB } from './player'
 import { Avatar } from './avatar'
+import { ColorGrade } from './post'
 import { ROOM, type BuiltRoom } from './rooms'
 import { TownWorld } from './world'
 import {
@@ -190,6 +191,11 @@ function easeOutBack(t: number): number {
  */
 export class TownGame {
   private readonly renderer: THREE.WebGLRenderer
+  /**
+   * 画面调色（后处理）。所有渲染都走它，不再直接 renderer.render ——
+   * 见 post.ts：它自己把场景渲进 HDR 贴图，再叠光晕、做色调映射和调色。
+   */
+  private readonly post: ColorGrade
   private readonly scene = new THREE.Scene()
   private readonly camera: THREE.PerspectiveCamera
   private readonly world: TownWorld
@@ -320,6 +326,9 @@ export class TownGame {
     this.renderer.domElement.style.width = '100%'
     this.renderer.domElement.style.height = '100%'
     host.appendChild(this.renderer.domElement)
+
+    // 后处理要在第一次 resize 之前建好，否则首帧没有贴图可渲
+    this.post = new ColorGrade(this.renderer)
 
     // FOV 58°：第三人称和第一人称共用一档。视角比常见的 70 窄一截，
     // 透视变形小、房子不容易「倒」；near 0.1 够用（碰撞半径 0.42 挡着，
@@ -1026,6 +1035,8 @@ export class TownGame {
     const w = this.host.clientWidth || window.innerWidth
     const h = this.host.clientHeight || window.innerHeight
     this.renderer.setSize(w, h, false)
+    // 后处理的贴图要跟着一起改，不然窗口拉大后画面会被拉伸
+    this.post.setSize(w, h)
     this.camera.aspect = w / Math.max(1, h)
     this.camera.updateProjectionMatrix()
   }
@@ -1207,7 +1218,7 @@ export class TownGame {
       this.shadowDirty = false
       this.renderer.shadowMap.needsUpdate = true
     }
-    this.renderer.render(this.scene, this.camera)
+    this.post.render(this.scene, this.camera)
   }
 
   /**
@@ -1432,6 +1443,7 @@ export class TownGame {
     this.disposed = true
     this.roomPending = null
     this.world.dispose()
+    this.post.dispose()
     cancelAnimationFrame(this.raf)
     window.removeEventListener('resize', this.resize)
     window.removeEventListener('keydown', this.onKeyDown)
