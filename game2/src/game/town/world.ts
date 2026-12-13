@@ -677,9 +677,17 @@ export class TownWorld {
       new THREE.SphereGeometry(420, 32, 20),
       new THREE.ShaderMaterial({
         uniforms: {
-          topColor: { value: new THREE.Color(0x7fb6e4) },
-          midColor: { value: new THREE.Color(0xc4e0f0) },
-          bottomColor: { value: new THREE.Color(0xfaf0d8) },
+          /* 这三组数是**线性 HDR 辐亮度**，不是平时写的那种 sRGB 颜色。
+             天空球是裸 ShaderMaterial，出片直接写 gl_FragColor，以前它把线性值
+             当成屏幕色用，等于跳过了色调映射；现在它和其它材质一样要过
+             post.ts 里的 ACES + sRGB，所以得反过来给「ACES 之后正好等于想要的色」
+             那个输入值（用 .tmp/grade/solve-sky.mjs 数值反解出来的）。
+             最终呈现：天顶 RGB ≈ (0.36, 0.62, 0.91)，中线 ≈ (0.66, 0.84, 0.96)，
+             地平线暖白 ≈ (0.98, 0.95, 0.89)。改颜色请改这三组数的**目标色**再跑一遍
+             那个脚本，不要直接拿 hex 调 —— hex 会被转换一次，和这里不是一个空间。 */
+          topColor: { value: new THREE.Color().setRGB(0.0096, 0.2169, 1.3474, THREE.LinearSRGBColorSpace) },
+          midColor: { value: new THREE.Color().setRGB(0.0366, 0.4167, 1.816, THREE.LinearSRGBColorSpace) },
+          bottomColor: { value: new THREE.Color().setRGB(2.543, 2.093, 1.242, THREE.LinearSRGBColorSpace) },
         },
         // GLSL 本体与「两段 smoothstep 为什么重叠」的说明都在 shaders/sky.glsl.ts
         vertexShader: SKY_VERT,
