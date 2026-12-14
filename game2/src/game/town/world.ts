@@ -326,6 +326,8 @@ const HALF_PI = Math.PI / 2
 /** 村道边一处空地的运行时状态 */
 // holder 只管位置和朝向，base（空花池）与 built（后期种的）都挂在它下面；
 // 换款只清 built、不动 holder —— 换款式不能把花坛挪位。
+export const EMPTY_CURB_RADIUS = 0.78
+
 export interface DecorVisual {
   def: DecorSpot
   /** 跟着点位走的容器（位置 / 朝向都在这儿） */
@@ -1036,7 +1038,6 @@ export class TownWorld {
           this.root.add(h.group)
           this.addDoorPath(h)
           this.addDoorStep(h)
-          this.addPots(h)
           this.addBackGarden(h)
           // 室内房间跟外壳同位置、同朝向，默认藏起来 ——
           // 进屋就是把外壳藏掉、把屋子亮出来（见 rooms.ts 顶部说明）
@@ -1951,7 +1952,7 @@ export class TownWorld {
     // 光秃秃的土，像施工坑而不是"翻了土等人来种的花池"。
     // 土必须比石沿**高** 2cm —— 石圈是实心圆柱（有顶盖），土矮下去就被整个
     // 盖住，从高处看只剩一个灰盘子。
-    const curb = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.78, 0.17, 22), this.curbMat)
+    const curb = new THREE.Mesh(new THREE.CylinderGeometry(0.68, EMPTY_CURB_RADIUS, 0.17, 22), this.curbMat)
     curb.position.y = 0.085
     curb.castShadow = true
     curb.receiveShadow = true

@@ -48,6 +48,9 @@ export interface AABB {
   minZ: number
   maxZ: number
   h?: number
+  /** 圆形石沿用外接正方形做粗筛，再按圆周推开。 */
+  round?: boolean
+  active?: boolean
 }
 
 /**
@@ -67,6 +70,16 @@ function resolveBox(p: THREE.Vector3, b: AABB, r: number): void {
   const minZ = b.minZ - r
   const maxZ = b.maxZ + r
   if (p.x < minX || p.x > maxX || p.z < minZ || p.z > maxZ) return
+  if (b.round) {
+    const x = (minX + maxX) / 2, z = (minZ + maxZ) / 2
+    const dx = p.x - x, dz = p.z - z
+    const distance = Math.hypot(dx, dz)
+    const radius = maxX - x
+    if (distance >= radius) return
+    p.x = distance ? x + dx * radius / distance : maxX
+    p.z = distance ? z + dz * radius / distance : z
+    return
+  }
   const dl = p.x - minX
   const dr = maxX - p.x
   const dn = p.z - minZ
@@ -246,7 +259,25 @@ export class Player {
     next.z = Math.max(-TOWN.halfZ, Math.min(GATE.outsideZ, next.z))
     // 顺序不能反：先夹边界再推盒子。反过来贴着围墙的盒子会把人推出墙外，
     // 下一帧又被边界夹回来，来回抽搐
-    for (const b of obstacles) resolveBox(next, b, this.radius)
+    // 两个障碍相邻时，后一个可能把人挤回前一个。只在接触时复查。
+    for (let pass = 0; pass < 6; pass++) {
+      const x = next.x, z = next.z
+      for (const b of obstacles) {
+        if (b.active !== false) resolveBox(next, b, this.radius)
+      }
+      if (Math.abs(next.x - x) + Math.abs(next.z - z) < 1e-7) break
+    }
+    // 极窄缝隙里推开不收敛时，保留进入缝隙前的安全位置。
+    for (const b of obstacles) {
+      if (!b.round) continue
+      const x = (b.minX + b.maxX) / 2, z = (b.minZ + b.maxZ) / 2
+      const limit = (b.maxX - x + this.radius - 1e-6) ** 2
+      if ((next.x - x) ** 2 + (next.z - z) ** 2 < limit &&
+          (this.position.x - x) ** 2 + (this.position.z - z) ** 2 >= limit) {
+        next.copy(this.position)
+        break
+      }
+    }
     this.position.copy(next)
 
     // 角色朝向：朝移动方向平滑转过去（最短弧）。
@@ -332,7 +363,7 @@ export class Player {
     // 遮挡只算 XZ：镇子是平的，相机不会被门槛挡；低于相机的盒子（花坛）也不算
     let tHit = 1
     for (const b of boxes) {
-      if (b.h !== undefined && b.h < camY) continue
+      if (b.active === false || (b.h !== undefined && b.h < camY)) continue
       const t = hitT(tx, tz, wantX, wantZ, b, CAM_PAD)
       if (t < tHit) tHit = t
     }
