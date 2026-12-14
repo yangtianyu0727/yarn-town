@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { lcg } from './rng'
+import { weave } from './wool'
 
 const { sin, cos, PI } = Math
 const V = T.Vector3
@@ -128,6 +129,7 @@ export function gardenTree(variant=0,bush=false) {
   let proxy=prototypes.get(id+8)
   if(!proxy) { proxy=canopy(1940+id,bush); prototypes.set(id+8,proxy) }
   const group=new T.Group(), mesh=new T.Mesh(g,natural())
+  weave(mesh.material,bush?16:10,.88)
   const distant=new T.Mesh(proxy,mesh.material)
   const lod=new T.LOD()
   mesh.castShadow=mesh.receiveShadow=true
@@ -201,6 +203,7 @@ export function mountainValley(root:T.Object3D) {
     }
   }
   const slope=new T.MeshLambertMaterial({vertexColors:true,side:T.FrontSide})
+  weave(slope,.54,.72)
   const terrain=new T.Mesh(land.geometry(),slope)
   terrain.name='valley-ridges'
   root.add(terrain)
@@ -221,6 +224,7 @@ export function mountainValley(root:T.Object3D) {
     }
   }
   const pineMat=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
+  weave(pineMat,3.2,.80)
   const forest=new T.InstancedMesh(pine.geometry(),pineMat,460)
   const dummy=new T.Object3D()
   for(let i=0;i<forest.count;i++) {
@@ -270,6 +274,7 @@ export function meadow(root:T.Object3D, allow:(x:number,z:number)=>boolean, grou
   }
   const dummy=new T.Object3D()
   const types=[grass,flower(0xfff7df,11),flower(0xffbd26,7),flower(0xbd98f3,5),flower(0xf88889,6)]
+  weave(mat,32,.83)
   types.forEach((type,id)=>{
     const batch=new T.InstancedMesh(type.geometry(),mat,id?320:5200)
     batch.name=id?'wildflowers-'+id:'meadow-grass'

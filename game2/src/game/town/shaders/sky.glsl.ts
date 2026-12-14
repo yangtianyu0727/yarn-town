@@ -13,6 +13,8 @@ export const SKY_FRAG = /* glsl */ `
   uniform vec3 bottomColor;
   uniform sampler2D cloudMap;
   uniform float skyTime;
+  uniform sampler2D woolMap;
+  uniform float woolMean, cloudWool;
   varying vec3 vRay;
 
   void main() {
@@ -42,6 +44,8 @@ export const SKY_FRAG = /* glsl */ `
     float rim = pow(facing,6.)*(1.-smoothstep(.52,.69,field));
     vec3 cloud = mix(vec3(.49,.65,.90),vec3(2.45,2.30,2.12),light);
     cloud += vec3(1.55,1.26,.90)*rim;
+    vec2 loops = uv*52.0 + vec2(detail,field)*.48;
+    cloud *= 1.0 + cloudWool*(texture2D(woolMap,loops).r-woolMean);
     gl_FragColor = vec4(mix(c,cloud,alpha),1.);
   }
 `

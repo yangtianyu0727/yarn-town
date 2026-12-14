@@ -1,4 +1,5 @@
 import { gardenTree, mountainValley } from './landscape'
+import { weave, wool, woolEnabled } from './wool'
 /**
  * 小镇场景：天空 / 地面 / 村道 / 栅栏 / 六栋房子 / 花坛 / 植被 / 地块
  *
@@ -682,6 +683,9 @@ export class TownWorld {
         uniforms: {
           cloudMap: { value: this.cloudMap },
           skyTime: this.breeze,
+          woolMap: { value: wool.map },
+          woolMean: { value: wool.mean },
+          cloudWool: { value: woolEnabled ? .32 : 0 },
           /* 这三组数是**线性 HDR 辐亮度**，不是平时写的那种 sRGB 颜色。
              天空球是裸 ShaderMaterial，出片直接写 gl_FragColor，以前它把线性值
              当成屏幕色用，等于跳过了色调映射；现在它和其它材质一样要过
@@ -766,7 +770,7 @@ export class TownWorld {
     // 草地也当织物：17 针/米（一格约 6cm），比房子疏一档。
     // 地面是唯一一整块铺满屏幕的面，针脚跟房子一样密会在脚下糊成噪点；
     // 疏一点反而读得出「草地是另一种针法的毛线」。bump=0 省掉梯度那三次采样。
-    yarnify(grass, YARN_GROUND)
+    weave(grass, 14, .68)
     this.root.add(
       flat(
         TOWN.halfX * 2 + 1.6,
