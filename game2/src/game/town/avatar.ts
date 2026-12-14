@@ -90,7 +90,7 @@ const LIFT_RUN = 0.11
 /** 落脚冲击：每踩一下身体往下沉这么多，22/s 衰减掉，就是那声「顿」 */
 const IMPACT = 0.004
 
-const ARM_SWING = 0.235
+const ARM_SWING = 0.44
 
 /**
  * 站立时手臂离身体的角度（弧度，约 12°）。
@@ -227,6 +227,7 @@ export class Avatar {
   private readonly neckFix = new THREE.Quaternion()
   /** 左右各一份，键是 L / R */
   private readonly armFix = new Map<string, THREE.Quaternion>()
+  private readonly armAxes = new Map<string, THREE.Vector3>()
 
   /** 累计走了多少步（连续量）。推进速度 = 距离 / 步幅，不是时间 */
   private stepPhase = 0
@@ -528,6 +529,9 @@ export class Avatar {
       const local = new THREE.Quaternion()
       this.toLocal(sh, new THREE.Quaternion().setFromUnitVectors(d.get(side)!, want), local)
       this.armFix.set(side, local)
+      // 用摆正后的肩膀父空间记录身体横轴，避免沿绑定骨的长轴拧手臂。
+      const parent = sh.parent?.getWorldQuaternion(new THREE.Quaternion()) ?? new THREE.Quaternion()
+      this.armAxes.set(side, new THREE.Vector3(1, 0, 0).applyQuaternion(parent.invert()))
     }
 
     for (const [b, q] of keep) b.quaternion.copy(q)
@@ -635,12 +639,16 @@ export class Avatar {
     /* 手臂：与同侧腿反相。横向只留走路时那一点点让位（防手蹭到宽松的裤腰），
        站立时的张开角已经写进 ARM_SPLAY，由 squareShoulders 的修正给出 */
     const legSig = Math.cos(cycle)
-    const swing = Math.cos(cycle - .19) * (ARM_SWING + run * .11) * w
+    const swing = Math.cos(cycle - .19 + .39 * run) * (ARM_SWING + run * .15) * w
     const out = (.018 + run * .012) * w
-    this.pose('Shoulder_L', -swing, 0, out)
-    this.pose('Shoulder_R', swing, 0, -out)
+    this.pose('Shoulder_L', 0, 0, out)
+    this.pose('Shoulder_R', 0, 0, -out)
     this.applyFix('Shoulder_L', this.armFix.get('L'))
     this.applyFix('Shoulder_R', this.armFix.get('R'))
+    const left = this.armAxes.get('L')
+    const right = this.armAxes.get('R')
+    if (left) this.applyFix('Shoulder_L', this.tQ1.setFromAxisAngle(left, -swing))
+    if (right) this.applyFix('Shoulder_R', this.tQ1.setFromAxisAngle(right, swing))
     /* 躯干：走动时上身轻微反向扭，站立时换成呼吸。
        跑的幅度大一点，不然前倾之后看着像块木板 */
     this.pose('Spine1_M', breath * 0.012 * (1 - w), 0, -legSig * (0.04 + 0.04 * run) * w)
