@@ -1,4 +1,5 @@
 import { fileURLToPath, URL } from 'node:url'
+import { readFileSync } from 'node:fs'
 
 import { defineConfig } from 'vite'
 import vue from '@vitejs/plugin-vue'
@@ -19,6 +20,11 @@ export default defineConfig(({ mode }) => ({
     },
   },
   base: './',
+  define: {
+    __TOWN_COVER__: JSON.stringify(mode === 'single'
+      ? 'data:image/png;base64,' + readFileSync(new URL('./public/media/cover.png', import.meta.url)).toString('base64')
+      : './media/cover.png'),
+  },
   build: {
     target: 'es2020',
     outDir: mode === 'single' ? 'single' : 'dist',
