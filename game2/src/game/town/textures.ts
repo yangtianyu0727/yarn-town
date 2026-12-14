@@ -11,6 +11,39 @@
 import * as THREE from 'three'
 import { lcg as makeRng } from './rng'
 
+// 一次生成六层平铺噪声，远景通过 mipmap 过滤细节。
+export function cloudTexture(): THREE.DataTexture {
+  const n = 512
+  const rand = makeRng(415)
+  const sum = new Float32Array(n * n)
+  const fade = (v: number) => v * v * (3 - 2 * v)
+  let weight = 1, total = 0
+  for (let m = 12; m <= 384; m *= 2) {
+    const grid = Float32Array.from({ length: m * m }, () => rand())
+    for (let y = 0; y < n; y++) {
+      const v = y * m / n, j = Math.floor(v), t = fade(v - j)
+      const row = j * m, next = ((j + 1) % m) * m
+      for (let x = 0; x < n; x++) {
+        const u = x * m / n, i = Math.floor(u), s = fade(u - i), k = (i + 1) % m
+        const a = (1 - s) * grid[row + i]! + s * grid[row + k]!
+        const b = (1 - s) * grid[next + i]! + s * grid[next + k]!
+        const idx = y * n + x
+        sum[idx] = sum[idx]! + weight * (a + (b - a) * t)
+      }
+    }
+    total += weight
+    weight *= .62
+  }
+  const data = Uint8Array.from(sum, v => Math.round(255 * v / total))
+  const map = new THREE.DataTexture(data, n, n, THREE.RedFormat)
+  map.wrapS = map.wrapT = THREE.RepeatWrapping
+  map.generateMipmaps = true
+  map.minFilter = THREE.LinearMipmapLinearFilter
+  map.magFilter = THREE.LinearFilter
+  map.needsUpdate = true
+  return map
+}
+
 /*
  * 随机数用固定种子的 LCG（见 rng.ts）：同一个 seed 每次画出同一片斑。
  * 纹理虽然只生成一次，这条约束也保证了将来改成按需重建时，

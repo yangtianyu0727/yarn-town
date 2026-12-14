@@ -61,6 +61,7 @@ import {
   plotPadTexture,
   signTexture,
   stoneTexture,
+  cloudTexture,
 } from './textures'
 
 /**
@@ -539,6 +540,7 @@ export class TownWorld {
   /** 场景销毁：拦住还在飞的异步回调，别往已经拆掉的 root 上挂东西 */
   dispose(): void {
     this.disposed = true
+    this.cloudMap.dispose()
   }
 
   private laneCurve: THREE.CatmullRomCurve3
@@ -678,6 +680,8 @@ export class TownWorld {
       new THREE.SphereGeometry(420, 32, 20),
       new THREE.ShaderMaterial({
         uniforms: {
+          cloudMap: { value: this.cloudMap },
+          skyTime: this.breeze,
           /* 这三组数是**线性 HDR 辐亮度**，不是平时写的那种 sRGB 颜色。
              天空球是裸 ShaderMaterial，出片直接写 gl_FragColor，以前它把线性值
              当成屏幕色用，等于跳过了色调映射；现在它和其它材质一样要过
@@ -2243,6 +2247,7 @@ export class TownWorld {
   /* ------------------------------------------------------ 远景 */
 
   private readonly breeze = { value: 0 }
+  private readonly cloudMap = cloudTexture()
   private buildScenery(): void {
     mountainValley(this.root)
     const trees: [number, number, number][] = [
@@ -2259,42 +2264,6 @@ export class TownWorld {
       t.position.set(x, -0.08, z)
       t.rotation.y = x * 0.73 + z * 0.31
       this.root.add(t)
-    })
-
-    // 云带一点自发光（0.34）：全靠太阳照的话背光面是灰块，
-    // 加一点 emissive 才有「被光照透」的棉花感；flatShading 让每团球有面块。
-    const cloudMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 1,
-      flatShading: true,
-      emissive: 0xffffff,
-      emissiveIntensity: 0.34,
-    })
-    const clouds: [number, number, number, number][] = [
-      [-70, 46, -120, 1.5], [40, 52, -150, 1.2], [130, 40, -40, 1.3],
-      [-130, 44, 30, 1.1], [10, 56, 140, 1.4], [-40, 48, 120, 1.0],
-      [90, 50, 90, 1.15],
-    ]
-    clouds.forEach(([x, y, z, s]) => {
-      const c = new THREE.Group()
-      // 一朵云固定 5 个球：主体 7、两侧 5/4.4、上方 4.6/3.6 补出蓬松顶，
-      // 比例写死、只整体乘 s，云与云之间才不会一朵胖一朵瘦。
-      const puffs: [number, number, number, number][] = [
-        [0, 0, 0, 7],
-        [7.5, -1.4, 1.2, 5],
-        [-7, -1.8, -0.8, 4.4],
-        [3, 2.2, -1, 4.6],
-        [-3.2, 2.6, 1.4, 3.6],
-      ]
-      puffs.forEach(([px, py, pz, pr]) => {
-        const g = new THREE.IcosahedronGeometry(pr * s, 1)
-        const mm = new THREE.Mesh(g, cloudMat)
-        mm.position.set(px * s, py * s * 0.6, pz * s)
-        mm.scale.set(1, 0.74, 1)
-        c.add(mm)
-      })
-      c.position.set(x, y, z)
-      this.root.add(c)
     })
   }
 
