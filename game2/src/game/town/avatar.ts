@@ -71,7 +71,7 @@ import { RUN_SPEED, WALK_SPEED } from './player'
  */
 const CROUCH = 0.045
 /** 起伏幅度：单脚支撑最高、双脚着地最低。比蹲浅，腿才不会一会儿伸直一会儿弯 */
-const BOB = 0.03
+const BOB = 0.019
 
 /** 支撑相占比（占一个步周期）。走路 0.55（双脚同着地 10%），跑 0.4 */
 const DUTY_WALK = 0.55
@@ -84,13 +84,13 @@ const DUTY_RUN = 0.4
 const MAX_CADENCE = 4.2
 
 /** 摆动相抬脚高度（米）。走路 7.5cm 刚好不拖地，跑起来抬到 11cm 才不拌脚 */
-const LIFT_WALK = 0.075
+const LIFT_WALK = 0.051
 const LIFT_RUN = 0.11
 
 /** 落脚冲击：每踩一下身体往下沉这么多，22/s 衰减掉，就是那声「顿」 */
-const IMPACT = 0.013
+const IMPACT = 0.004
 
-const ARM_SWING = 0.34
+const ARM_SWING = 0.235
 
 /**
  * 站立时手臂离身体的角度（弧度，约 12°）。
@@ -233,7 +233,6 @@ export class Avatar {
   /** 步态权重 0~1：起步/停下时把脚收回到身体正下方，避免原地定格在半步上 */
   private gaitW = 0
   /** 落脚冲击的残留量，每踩一下就置 1 再衰减 */
-  private impact = 0
 
   /** 呼吸用的真时间，站着不动也走 */
   private time = 0
@@ -599,6 +598,15 @@ export class Avatar {
     /* 相位按**距离**推进。速度为零时纹丝不动，加速时自动变快 ——
        这一条是「脚不打滑」的全部秘密：钉地时长 = duty×stride/速度，
        永远和身体实际走过的距离对齐，不会因为加减速错位 */
+    // 停稳后从单脚承重中点起步，而不是沿用上次停止时留在世界里的旧脚印。
+    if (this.gaitW < 0.001 && speed > 0 && this.legs) {
+      this.stepPhase = (Math.floor(this.stepPhase) % 2) + duty
+      for (const leg of this.legs) {
+        this.landPoint(leg, leg.footZ, leg.anchor)
+        leg.swingZ = leg.footZ
+        leg.prevP = (this.stepPhase * .5 + (leg.side < 0 ? 0 : .5)) % 1
+      }
+    }
     this.stepPhase += (speed * dt) / stride
     const pL = (this.stepPhase * 0.5) % 1
     const pR = (pL + 0.5) % 1
@@ -609,24 +617,28 @@ export class Avatar {
     this.gaitW += (wTarget - this.gaitW) * (1 - Math.exp(-16 * dt))
     const w = this.gaitW
 
-    this.impact *= Math.exp(-22 * dt)
 
     /* 身体起伏：单脚支撑最高、双支撑最低。pL=0 是左脚刚落地，
        所以用 cos(4π·pL) —— 一个步周期起伏两次。
        整体再压 CROUCH：站着时腿是伸直的，不蹲一点脚就没法前后挪（见文件头） */
-    const bob = -CROUCH + BOB * (0.5 - 0.5 * Math.cos(pL * Math.PI * 4))
+    const cycle = pL * Math.PI * 2
+    const compression = .5 + .5 * Math.cos(2 * cycle - .32)
+    const bob = -CROUCH + (BOB + .012 * run) * (1 - compression)
     const breath = Math.sin(this.time * 0.9)
-    this.body.position.y = (bob - IMPACT * this.impact) * w + breath * 0.004 * (1 - w)
+    this.body.position.y = (bob - IMPACT * compression ** 3) * w + breath * 0.004 * (1 - w)
+    // 重心略向支撑脚移动，脚底世界锚点不跟着躯干移动。
+    this.body.position.x = -Math.sin(cycle - .12) * .008 * (1 - .55 * run) * w
     // 跑起来上身微微前倾。转过 body 而不是 Spine1_M —— 骨骼局部轴是 Maya 那套，
     // 这里要的是「整个人往前压一点」，用世界轴最稳
     this.body.rotation.x = run * 0.05 * w
 
     /* 手臂：与同侧腿反相。横向只留走路时那一点点让位（防手蹭到宽松的裤腰），
        站立时的张开角已经写进 ARM_SPLAY，由 squareShoulders 的修正给出 */
-    const legSig = Math.cos(pL * Math.PI * 2)
-    const out = 0.03 * w
-    this.pose('Shoulder_L', -legSig * ARM_SWING * w, 0, out)
-    this.pose('Shoulder_R', legSig * ARM_SWING * w, 0, -out)
+    const legSig = Math.cos(cycle)
+    const swing = Math.cos(cycle - .19) * (ARM_SWING + run * .11) * w
+    const out = (.018 + run * .012) * w
+    this.pose('Shoulder_L', -swing, 0, out)
+    this.pose('Shoulder_R', swing, 0, -out)
     this.applyFix('Shoulder_L', this.armFix.get('L'))
     this.applyFix('Shoulder_R', this.armFix.get('R'))
     /* 躯干：走动时上身轻微反向扭，站立时换成呼吸。
@@ -721,7 +733,8 @@ export class Avatar {
       const z = leg.swingZ + (-this.stepReach - leg.swingZ) * e
       this.landPoint(leg, z, this.tLand)
       // 抛物线抬脚：两端贴地、中间最高
-      this.tLand.y += lift * Math.sin(Math.PI * t)
+      const arc = Math.sin(Math.PI * t)
+      this.tLand.y += lift * arc * arc * (1.22 - .44 * t)
       this.tTarget.copy(this.tLand)
     }
     leg.prevP = p
@@ -732,7 +745,9 @@ export class Avatar {
       this.tTarget.lerp(this.tRestFoot, 1 - w)
     }
 
-    this.solveLeg(leg, this.tTarget)
+    const swing = Math.max(0, (p - duty) / (1 - duty))
+    const roll = -.24 * Math.sin(2 * Math.PI * swing) * Math.sin(Math.PI * swing) ** 2 * w
+    this.solveLeg(leg, this.tTarget, roll)
   }
 
   /**
@@ -757,7 +772,7 @@ export class Avatar {
    * 所以这里只用**世界方向**：把「髋→膝」这个当前方向转到「髋→膝该去的方向」，
    * 差的那点旋转换到父空间再乘上去。跟轴怎么定完全无关，换个模型也不会崩。
    */
-  private solveLeg(leg: LegData, target: THREE.Vector3): void {
+  private solveLeg(leg: LegData, target: THREE.Vector3, roll: number): void {
     const hip = leg.hip
     const knee = leg.knee
     const ankle = leg.ankle
@@ -801,7 +816,10 @@ export class Avatar {
 
     /* ③ 踝：不管腿怎么摆，脚掌都端平（朝向旋转 × 静止朝向）。
        不端平的话，抬脚时脚尖会一直往下指，落地像踩高跷 */
-    this.tQ1.setFromAxisAngle(UP, this.group.rotation.y).multiply(leg.restQuat)
+    // 仅腾空时绕角色横轴转脚，支撑相为零，落地恢复原鞋底角度。
+    this.tAxis.set(1, 0, 0)
+    this.tQ1.setFromAxisAngle(UP, this.group.rotation.y)
+      .multiply(this.tQ3.setFromAxisAngle(this.tAxis, roll)).multiply(leg.restQuat)
     const parent = ankle.parent
     if (parent) {
       parent.getWorldQuaternion(this.tQ2)
@@ -842,7 +860,6 @@ export class Avatar {
    * 贴地、几乎不加亮度，只在脚边起个淡淡的半球，走过就散。
    */
   private footPlant(p: THREE.Vector3): void {
-    this.impact = 1
     for (let k = 0; k < 2; k++) {
       const slot = this.puffData.find((d) => d.life <= 0)
       if (!slot) return
