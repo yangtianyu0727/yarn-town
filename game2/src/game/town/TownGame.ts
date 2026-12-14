@@ -28,7 +28,7 @@ import { Player, type AABB } from './player'
 import { Avatar } from './avatar'
 import { ColorGrade } from './post'
 import { ROOM, type BuiltRoom } from './rooms'
-import { TownWorld } from './world'
+import { EMPTY_CURB_RADIUS, TownWorld } from './world'
 import {
   GATE,
   PLOT_BY_ID,
@@ -235,6 +235,27 @@ export class TownGame {
 
   /** 街上所有静态障碍（墙、房、家具）。进屋后换成 roomBoxes */
   private obstacles: AABB[] = []
+  private readonly decorBoxes = new Map<string, AABB>()
+
+  private addEmptyObstacles(): void {
+    for (const [id, { def: { x, z } }] of this.world.decorSpots) {
+      const r = EMPTY_CURB_RADIUS
+      const box = { minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r, round: true, h: 0.19 }
+      this.decorBoxes.set(id, box)
+      this.obstacles.push(box)
+    }
+    // 桩帽比桩身宽；地块未激活或建成后，木桩随轮廓一起消失。
+    for (const { def, outline } of this.world.plots.values()) {
+      for (const cap of outline.children) {
+        if (cap.position.y === 0) continue
+        const x = def.x + cap.position.x, z = def.z + cap.position.z
+        this.obstacles.push({
+          minX: x - 0.08, maxX: x + 0.08, minZ: z - 0.08, maxZ: z + 0.08, h: 0.375,
+          get active() { return outline.visible },
+        })
+      }
+    }
+  }
   /** 正在播放生长动画的对象，t 从 0 走到 1 就出队 */
   private growing: { obj: THREE.Object3D; t: number }[] = []
   private transition: Transition | null = null
@@ -380,6 +401,7 @@ export class TownGame {
     this.worldReady = this.world.coreReady
     // 碰撞盒按来源分五批加：纺车是死的、房子要等异步、门和围栏分开放，
     // 每批单独一个函数，出问题好定位是哪一类挡错了
+    this.addEmptyObstacles()
     this.addWheelObstacle()
     this.addHouseObstacles()
     this.addGateObstacles()
@@ -993,12 +1015,13 @@ export class TownGame {
         // 这两处由 world 里的碰撞盒精确管着（换款会跟着改），这里只是兜底 ——
         // 模型还没加载完的那零点几秒也得挡得住人
         const half = p.kind === 'flower' ? 0.62 : 0.26
-        this.obstacles.push({
-          minX: v.def.x - half,
-          maxX: v.def.x + half,
-          minZ: v.def.z - half,
-          maxZ: v.def.z + half,
-        })
+        const box = this.decorBoxes.get(spotId)!
+        box.round = false
+        delete box.h
+        box.minX = v.def.x - half
+        box.maxX = v.def.x + half
+        box.minZ = v.def.z - half
+        box.maxZ = v.def.z + half
         continue
       }
 
