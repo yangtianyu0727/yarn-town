@@ -207,14 +207,7 @@ function bench(): THREE.Group {
  * 三团球的半径和位置都错开，正面看是不规则的冠幅 —— 六棵树摆在
  * 街边不会显得是同一个模子刻出来的（镇上树多，这点很重要）。
  */
-function tree(): THREE.Group {
-  const g = new THREE.Group()
-  g.add(cyl(0.16, 0.24, 1.3, C.woodDark, 0, 0.65, 0, 8))
-  g.add(ball(1.05, C.leaf, 0, 1.95, 0, 0))
-  g.add(ball(0.72, C.leaf2, 0.55, 2.45, 0.3, 0))
-  g.add(ball(0.6, C.leaf2, -0.5, 2.2, -0.35, 0))
-  return finish(g)
-}
+import { gardenTree as tree } from './landscape'
 
 /**
  * 花坛：石头圆坛（半径 1.3–1.35m、高 0.4m）+ 一层深色土面 + 六株花。

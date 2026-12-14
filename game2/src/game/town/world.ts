@@ -1,3 +1,4 @@
+import { gardenTree, mountainValley } from './landscape'
 /**
  * 小镇场景：天空 / 地面 / 村道 / 栅栏 / 六栋房子 / 花坛 / 植被 / 地块
  *
@@ -729,7 +730,7 @@ export class TownWorld {
 
     // 雾从 85m 起、380m 全遮蔽：85m 内是院子与近景，不需要雾；
     // 再远只剩林线轮廓，雾正好把它们压成一层青灰背景，接缝看不见。
-    scene.fog = new THREE.Fog(0xe4eedd, 85, 380)
+    scene.fog = new THREE.Fog(0xd5e7f1, 46, 312)
   }
 
   /* ------------------------------------------------------ 地面与村道 */
@@ -1232,7 +1233,7 @@ export class TownWorld {
       [-5.1, 2.3, 0.6],
     ]
     for (const [along, back, s] of specs) {
-      const t = createBuilding('tree')
+      const t = gardenTree(def.z + along)
       t.scale.setScalar(s)
       const [tx, tz] = this.clearRoom(
         h,
@@ -1245,23 +1246,17 @@ export class TownWorld {
     }
 
     // 墙根两丛灌木，把房子和地面的接缝压住
-    const bushGeo = new THREE.IcosahedronGeometry(1, 1)
-    const bushMat = new THREE.MeshStandardMaterial({
-      color: 0x6f9a4c,
-      roughness: 1,
-      flatShading: true,
-    })
     for (const [along, s] of [
       [2.7, 0.5],
       [-2.9, 0.42],
     ] as [number, number][]) {
-      const b = new THREE.Mesh(bushGeo, bushMat)
+      const b = gardenTree(along, true)
       const [bx, bz] = this.clearRoom(
         h,
         def.x - dx * (h.halfX + 0.5) + px * along,
         def.z - dz * (h.halfX + 0.5) + pz * along,
       )
-      b.position.set(bx, s * 0.55, bz)
+      b.position.set(bx, 0, bz)
       b.scale.set(s * 1.2, s * 0.88, s * 1.2)
       b.castShadow = true
       this.root.add(b)
@@ -1344,7 +1339,7 @@ export class TownWorld {
     tree.scale.setScalar(1.2)
     tree.position.set(end.x - 3.1, 0, end.z - 0.2)
     this.root.add(tree)
-    const tree2 = createBuilding('tree')
+    const tree2 = gardenTree(1)
     tree2.scale.setScalar(0.92)
     tree2.position.set(end.x + 3.2, 0, end.z + 0.6)
     this.root.add(tree2)
@@ -2247,69 +2242,9 @@ export class TownWorld {
 
   /* ------------------------------------------------------ 远景 */
 
-  /**
-   * 远景：远山、近丘、院墙外树林、云，全部程序化。
-   *
-   * 远景没有近看的细节，用模型纯属浪费；hillGeo 把半球顶点按两层正弦推一下
-   * 再压扁，轮廓就不是标准圆弧，远看才有褶皱。山从院墙外二三十米铺到 480m，
-   * 云浮在 40～56m 高空；近丘还在雾区之内，所以统一用 flatShading 的整面着色。
-   */
+  private readonly breeze = { value: 0 }
   private buildScenery(): void {
-    const hillGeo = (r: number, hgt: number): THREE.SphereGeometry => {
-      const geo = new THREE.SphereGeometry(r, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2)
-      const pos = geo.attributes.position
-      if (!pos) return geo
-      for (let i = 0; i < pos.count; i++) {
-        const x = pos.getX(i)
-        const y = pos.getY(i)
-        const z = pos.getZ(i)
-        const n = 1 + 0.09 * Math.sin(x * 0.11 + z * 0.17) + 0.06 * Math.cos(z * 0.23 - x * 0.07)
-        pos.setXYZ(i, x * n, y * n, z * n)
-      }
-      geo.scale(1, hgt / r, 1)
-      geo.computeVertexNormals()
-      return geo
-    }
-
-    // [x, z, 半径, 高度, 颜色]：一律压到 y = -4 埋掉半球底部，只露山脊。
-    const hillsFar: [number, number, number, number, number][] = [
-      [-210, -380, 150, 50, 0x8fa87c],
-      [180, -430, 175, 60, 0x93ab7f],
-      [330, -120, 145, 44, 0x96ae82],
-      [-340, -70, 155, 46, 0x93ab7f],
-      [30, -480, 205, 68, 0x8ca677],
-      [-100, 310, 175, 50, 0x99b086],
-      [290, 290, 145, 40, 0x9ab388],
-    ]
-    hillsFar.forEach(([x, z, r, hgt, color]) => {
-      const m = new THREE.Mesh(
-        hillGeo(r, hgt),
-        new THREE.MeshStandardMaterial({ color, roughness: 1, flatShading: true }),
-      )
-      m.position.set(x, -4, z)
-      this.root.add(m)
-    })
-
-    // 近丘 [x, z, 半径, 高度]：半径 20～24m、高 3～4m，中心离镇心约 40m。
-    // 把视野下方那一大块空草地收住；比远山矮一档，不跟屋顶抢天际线。
-    const hillsNear: [number, number, number, number][] = [
-      [-32, -34, 24, 4.0],
-      [34, -30, 22, 3.6],
-      [-34, 22, 20, 3.2],
-      [36, 18, 21, 3.4],
-    ]
-    hillsNear.forEach(([x, z, r, hgt]) => {
-      const m = new THREE.Mesh(
-        hillGeo(r, hgt),
-        new THREE.MeshStandardMaterial({ color: 0x8fb768, roughness: 1, flatShading: true }),
-      )
-      m.position.set(x, -1, z)
-      this.root.add(m)
-    })
-
-    // 院墙外的树林：把镇子围起来，从路上看出去不会是一整片空草地
-    // 24 棵全部落在院墙外，最近的也离墙 4m 以上，树冠不会压到房顶；
-    // 转角由坐标线性推出来（x*0.73 + z*0.31），既不是随机也不整齐，看着像自然长歪的。
+    mountainValley(this.root)
     const trees: [number, number, number][] = [
       [-19, 22, 1.0], [-24, 12, 0.9], [-20, 2, 1.1], [-25, -10, 1.0],
       [19, 24, 0.95], [24, 14, 1.05], [20, 2, 0.95], [26, -8, 1.1],
@@ -2319,9 +2254,9 @@ export class TownWorld {
       [-44, -6, 1.3], [46, 4, 1.3], [0, 36, 1.2], [5, -40, 1.25],
     ]
     trees.forEach(([x, z, s]) => {
-      const t = createBuilding('tree')
+      const t = gardenTree(x + z * 7)
       t.scale.setScalar(s)
-      t.position.set(x, 0, z)
+      t.position.set(x, -0.08, z)
       t.rotation.y = x * 0.73 + z * 0.31
       this.root.add(t)
     })
@@ -2368,7 +2303,7 @@ export class TownWorld {
   private buildNatureLayer(): void {
     // 把村道采样点交给 scatter 做避让；它内部是模块级变量，所以这一步必须
     // 在 laneSamples 算好之后、任何其他世界实例建立之前。
-    buildNature(this.root, { laneSamples: this.laneSamples })
+    buildNature(this.root, { laneSamples: this.laneSamples, beds: ROAD_BEDS, clock: this.breeze })
   }
 
   /* ------------------------------------------------------ 指引光斑 */
@@ -2456,6 +2391,7 @@ export class TownWorld {
 
   /** 每帧的细小动态：指引光斑的呼吸 + 花坛路灯长出来的那一下 */
   update(dt: number): void {
+    this.breeze.value += dt
     this.clock += dt
     this.updateGrowing(dt)
     if (!this.beacon.visible) return
