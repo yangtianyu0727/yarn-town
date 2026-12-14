@@ -1,34 +1,51 @@
-/**
- * 天空球的 GLSL：按顶点高度混三段颜色。
- *
- * 从这里搬出来之前，它内联在 world.ts 的 buildSky() 里，夹在 SphereGeometry
- * 与 Sprite 之间，读的时候要跳过一堆 JavaScript 才能看完十几行着色器。
- *
- * 渐变分两段，区间故意重叠：-0.06～0.26 从地面暖白过渡到浅青，
- * 0.18～0.85 再压到天顶蓝。重叠的那一小段是为了让两段渐变的交界
- * 在地平线附近不出现一条可见色带。
- *
- * 三个 uniform（topColor / midColor / bottomColor）仍由 world.ts 在
- * 构造 ShaderMaterial 时绑定 —— 颜色属于场景配置，不属于着色器。
- */
-
+// 天空球随视线取样。平移相机时，只有云层按高度产生少量视差。
 export const SKY_VERT = /* glsl */ `
-          varying vec3 vPos;
-          void main() {
-            vPos = position;
-            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-          }
-        `
+  varying vec3 vRay;
+  void main() {
+    vRay = (modelMatrix * vec4(position, 1.0)).xyz - cameraPosition;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`
 
 export const SKY_FRAG = /* glsl */ `
-          uniform vec3 topColor;
-          uniform vec3 midColor;
-          uniform vec3 bottomColor;
-          varying vec3 vPos;
-          void main() {
-            float h = normalize(vPos).y;
-            vec3 c = mix(bottomColor, midColor, smoothstep(-0.06, 0.26, h));
-            c = mix(c, topColor, smoothstep(0.18, 0.85, h));
-            gl_FragColor = vec4(c, 1.0);
-          }
-        `
+  uniform vec3 topColor;
+  uniform vec3 midColor;
+  uniform vec3 bottomColor;
+  uniform sampler2D cloudMap;
+  uniform float skyTime;
+  uniform sampler2D woolMap;
+  uniform float woolMean, cloudWool;
+  varying vec3 vRay;
+
+  void main() {
+    vec3 ray = normalize(vRay);
+    float h = ray.y;
+    vec3 c = mix(bottomColor, midColor, smoothstep(-0.06, 0.26, h));
+    c = mix(c, topColor, smoothstep(0.18, 0.85, h));
+    vec3 sun = normalize(vec3(170.,210.,-270.));
+    float facing = max(dot(ray,sun),0.);
+    vec2 wind = vec2(.00052,.00017)*skyTime;
+    // 曲面投影限制地平线压缩，远处云层逐渐融入大气。
+    vec2 plane = ray.xz / sqrt(max(h,0.)*max(h,0.)+.027);
+    vec2 uv = plane*.094 + cameraPosition.xz*.00065 - wind + vec2(.24,.53);
+    vec2 high = plane*vec2(.045,.19) - wind*.46;
+    float veil = smoothstep(.52,.75,texture2D(cloudMap,high).r);
+    c = mix(c,vec3(1.35,1.65,2.08),veil*.19*smoothstep(.12,.55,h));
+    c += vec3(.64,.51,.32)*pow(facing,9.);
+
+    // 大尺度控制云团分布，细节层相对漂移，打散轮廓。
+    float detail = texture2D(cloudMap,uv*4.13+wind*.62).r;
+    float field = texture2D(cloudMap,uv).r + .22*(detail-.5);
+    float alpha = smoothstep(.515,.615,field)*smoothstep(.085,.26,h);
+    vec2 lightStep = .009*(sun.xz-ray.xz*sun.y);
+    float shade = texture2D(cloudMap,uv+lightStep).r;
+    float deep = texture2D(cloudMap,uv+lightStep*3.).r;
+    float light = smoothstep(-.14,.19,field-.65*shade-.35*deep+.035);
+    float rim = pow(facing,6.)*(1.-smoothstep(.52,.69,field));
+    vec3 cloud = mix(vec3(.49,.65,.90),vec3(2.45,2.30,2.12),light);
+    cloud += vec3(1.55,1.26,.90)*rim;
+    vec2 loops = uv*52.0 + vec2(detail,field)*.48;
+    cloud *= 1.0 + cloudWool*(texture2D(woolMap,loops).r-woolMean);
+    gl_FragColor = vec4(mix(c,cloud,alpha),1.);
+  }
+`
