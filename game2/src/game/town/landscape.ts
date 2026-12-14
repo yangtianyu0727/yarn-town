@@ -93,14 +93,47 @@ function broadleaf(seed:number,bush=false) {
   return b.geometry()
 }
 
+// Use the same branch centres at every distance, replacing sprays with leaf clusters.
+function canopy(seed:number, bush:boolean) {
+  const b=new Surface(), rand=lcg(seed)
+  const green=[0x7eac43,0x609750,0x97b94d,0x57905b][seed%4]!
+  const fork=bush?new V():new V(.08,1.02,-.06)
+  if(!bush) {
+    b.limb(new V(0,-.12,0),fork,.224,.126)
+    for(let i=0;i<7;i++) rand() // root lengths in the detailed tree
+  }
+  const hull=new T.IcosahedronGeometry(1,0).getAttribute('position')
+  for(let i=0;i<(bush?9:13);i++) {
+    const a=i*2.4+rand()*.48, t=i/13
+    const joint=polar(a,.24+rand()*.24,bush?.24:1.32+t*1.13)
+    const crown=polar(a+.22,.47+rand()*.43-.35*t,bush?.45+rand()*.36:1.84+t*1.31+rand()*.34)
+    b.limb(fork,joint,bush?.036:.068,.033,0x795037,4)
+    b.limb(joint,crown,.038,.012,0x735332,4)
+    for(let k=0;k<hull.count;k++) {
+      const v=new V().fromBufferAttribute(hull,k)
+      const color=tint(green,.62+.26*v.y+.3*t)
+      b.indices.push(b.point(v.multiply(new V(.54,.45,.52)).add(crown),color))
+    }
+    // Keep the seeded sequence aligned with the detailed branch generator.
+    for(let j=0;j<(bush?4:6)*(3+18*5);j++) rand()
+  }
+  return b.geometry()
+}
+
 const prototypes=new Map<number,T.BufferGeometry>()
 export function gardenTree(variant=0,bush=false) {
   const id=(bush?4:0)+Math.abs(Math.round(variant))%4
   let g=prototypes.get(id)
   if(!g) { g=broadleaf(1940+id,bush); prototypes.set(id,g) }
+  let proxy=prototypes.get(id+8)
+  if(!proxy) { proxy=canopy(1940+id,bush); prototypes.set(id+8,proxy) }
   const group=new T.Group(), mesh=new T.Mesh(g,natural())
+  const distant=new T.Mesh(proxy,mesh.material)
+  const lod=new T.LOD()
   mesh.castShadow=mesh.receiveShadow=true
-  group.add(mesh)
+  distant.castShadow=distant.receiveShadow=true
+  lod.addLevel(mesh,0).addLevel(distant,bush?5:9,.12)
+  group.add(lod)
   group.name=bush?'hazel':'building-tree'
   return group
 }
@@ -114,9 +147,41 @@ function noise(x:number,z:number) {
   return mix(mix(hash(i,j),hash(i+1,j),smooth(x-i)),mix(hash(i,j+1),hash(i+1,j+1),smooth(x-i)),smooth(z-j))
 }
 
+// Split the instance buffer once. The renderer can then cull whole patches.
+function patches(root:T.Object3D, source:T.InstancedMesh, size:number, range=0) {
+  const cells=new Map<string,number[]>()
+  const m=new T.Matrix4(), p=new V(), color=new T.Color()
+  for(let i=0;i<source.count;i++) {
+    source.getMatrixAt(i,m)
+    p.setFromMatrixPosition(m)
+    const key=`${Math.floor(p.x/size)},${Math.floor(p.z/size)}`
+    if(!cells.has(key)) cells.set(key,[])
+    cells.get(key)!.push(i)
+  }
+  for(const ids of cells.values()) {
+    const mesh=new T.InstancedMesh(source.geometry,source.material,ids.length)
+    mesh.name=source.name
+    mesh.receiveShadow=source.receiveShadow
+    ids.forEach((id,i)=>{
+      source.getMatrixAt(id,m); mesh.setMatrixAt(i,m)
+      source.getColorAt(id,color); mesh.setColorAt(i,color)
+    })
+    mesh.computeBoundingSphere()
+    const sphere=mesh.boundingSphere!
+    sphere.radius+=.1
+    if(!range) { root.add(mesh); continue }
+    const lod=new T.LOD()
+    lod.position.copy(sphere.center)
+    mesh.position.copy(sphere.center).negate()
+    lod.addLevel(mesh,0).addLevel(new T.Group(),range+sphere.radius)
+    root.add(lod)
+  }
+  source.dispose()
+}
+
 export function mountainValley(root:T.Object3D) {
   const land=new Surface(), rand=lcg(2067)
-  const sectors=384
+  const sectors=192
   for(let layer=0;layer<3;layer++) {
     const radius=[47,91,153][layer]!, width=[52,80,108][layer]!, height=[17,45,82][layer]!
     const start=land.p.length/3
@@ -135,25 +200,28 @@ export function mountainValley(root:T.Object3D) {
       if(j) land.quad(k-sectors,next-sectors,next,k)
     }
   }
-  const terrain=new T.Mesh(land.geometry(),natural())
+  const slope=new T.MeshLambertMaterial({vertexColors:true,side:T.FrontSide})
+  const terrain=new T.Mesh(land.geometry(),slope)
   terrain.name='valley-ridges'
   root.add(terrain)
   // Jagged whorls of spruce boughs. A light silhouette for distant stands.
   const pine=new Surface()
   pine.limb(new V(0,-.16,0),new V(0,4.9,0),.15,.018)
-  for(let j=0;j<9;j++) {
-    const y=.85+j*.47,r=1.12-j*.11
-    for(let i=0;i<11;i++) {
-      const a=i*2*PI/11+j*2.4
+  // The outer grove starts at 27 m. Overlapping tiers preserve the silhouette.
+  for(let j=0;j<6;j++) {
+    const y=.85+j*.75,r=1.12-j*.174
+    for(let i=0;i<7;i++) {
+      const a=i*2*PI/7+j*2.4
       const c=tint(0x396954,.66+j*.058+rand()*.22)
       const k=pine.point(new V(0,y+.85,0),c)
-      pine.point(polar(a-.39,r*.7,y+.12),c)
+      pine.point(polar(a-.57,r*.82,y+.06),c)
       pine.point(polar(a,r*(.82+rand()*.4),y-rand()*.24),c.clone().multiplyScalar(1.32))
-      pine.point(polar(a+.39,r*.7,y+.12),c)
+      pine.point(polar(a+.57,r*.82,y+.06),c)
       pine.quad(k,k+1,k+2,k+3)
     }
   }
-  const forest=new T.InstancedMesh(pine.geometry(),natural(),460)
+  const pineMat=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
+  const forest=new T.InstancedMesh(pine.geometry(),pineMat,460)
   const dummy=new T.Object3D()
   for(let i=0;i<forest.count;i++) {
     const a=rand()*PI*2,r=27+rand()*21
@@ -165,7 +233,7 @@ export function mountainValley(root:T.Object3D) {
     forest.setColorAt(i,tint(0xe7efdc,.64+rand()*.67))
   }
   forest.name='spruce-groves'
-  root.add(forest)
+  patches(root,forest,16)
 }
 
 export function meadow(root:T.Object3D, allow:(x:number,z:number)=>boolean, ground:(x:number,z:number)=>number, clock:{value:number}) {
@@ -195,8 +263,10 @@ export function meadow(root:T.Object3D, allow:(x:number,z:number)=>boolean, grou
     shader.uniforms.uBreeze=clock
     shader.vertexShader='uniform float uBreeze;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
       vec2 p = instanceMatrix[3].xz;
+      float dist = length((modelViewMatrix * instanceMatrix[3]).xyz);
+      transformed *= 1.0 - smoothstep(7.0,10.0,dist);
       float wave = sin(dot(p, vec2(.93,.47)) + uBreeze*1.7) + .36*sin(3.2*uBreeze+p.y*3.);
-      transformed.xz += vec2(.28,.12)*wave*pow(max(position.y,0.),2.);`)
+      transformed.xz += vec2(.28,.12)*wave*pow(max(transformed.y,0.),2.);`)
   }
   const dummy=new T.Object3D()
   const types=[grass,flower(0xfff7df,11),flower(0xffbd26,7),flower(0xbd98f3,5),flower(0xf88889,6)]
@@ -220,6 +290,6 @@ export function meadow(root:T.Object3D, allow:(x:number,z:number)=>boolean, grou
       }
     }
     batch.count=count
-    root.add(batch)
+    patches(root,batch,5,10)
   })
 }
