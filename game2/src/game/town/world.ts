@@ -1038,7 +1038,6 @@ export class TownWorld {
           this.root.add(h.group)
           this.addDoorPath(h)
           this.addDoorStep(h)
-          this.addPots(h)
           this.addBackGarden(h)
           // 室内房间跟外壳同位置、同朝向，默认藏起来 ——
           // 进屋就是把外壳藏掉、把屋子亮出来（见 rooms.ts 顶部说明）
