@@ -683,6 +683,7 @@ export class TownWorld {
         uniforms: {
           cloudMap: { value: this.cloudMap },
           skyTime: this.breeze,
+          nightMix: this.nightMix,
           woolMap: { value: wool.map },
           woolMean: { value: wool.mean },
           cloudWool: { value: woolEnabled ? .32 : 0 },
@@ -734,6 +735,7 @@ export class TownWorld {
     )
     sunSprite.position.set(170, 210, -270)
     sunSprite.scale.setScalar(105)
+    this.sunDisc = sunSprite
     scene.add(sunSprite)
 
     // 雾从 85m 起、380m 全遮蔽：85m 内是院子与近景，不需要雾；
@@ -2252,6 +2254,8 @@ export class TownWorld {
 
   private readonly breeze = { value: 0 }
   private readonly cloudMap = cloudTexture()
+  readonly nightMix = { value: 0 }
+  sunDisc!: THREE.Sprite
   private buildScenery(): void {
     mountainValley(this.root)
     const trees: [number, number, number][] = [

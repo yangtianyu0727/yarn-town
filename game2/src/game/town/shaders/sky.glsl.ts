@@ -13,6 +13,7 @@ export const SKY_FRAG = /* glsl */ `
   uniform vec3 bottomColor;
   uniform sampler2D cloudMap;
   uniform float skyTime;
+  uniform float nightMix;
   uniform sampler2D woolMap;
   uniform float woolMean, cloudWool;
   varying vec3 vRay;
@@ -46,6 +47,24 @@ export const SKY_FRAG = /* glsl */ `
     cloud += vec3(1.55,1.26,.90)*rim;
     vec2 loops = uv*52.0 + vec2(detail,field)*.48;
     cloud *= 1.0 + cloudWool*(texture2D(woolMap,loops).r-woolMean);
+    if (nightMix > 0.0) {
+      vec3 dusk = mix(vec3(.122,.114,.215),vec3(.005,.013,.054),smoothstep(.06,.77,h));
+      // Stereographic projection: no longitude seam or polar pinching.
+      vec2 fieldUV = ray.xz / (1.0 + max(h,0.0)) * 74.0;
+      vec2 cell = floor(fieldUV);
+      vec3 seed = fract(vec3(cell.xyx)*vec3(.1031,.1030,.0973));
+      seed += dot(seed,seed.yzx+33.33);
+      seed = fract((seed.xxy+seed.yzz)*seed.zyx);
+      float d = length(fract(fieldUV)-(.18+.64*seed.xy));
+      float sparkle = .74+.26*sin(skyTime*1.45+seed.y*55.);
+      dusk += vec3(.78,.86,1.)*step(.88,seed.z)*sparkle*exp(-d*d*175.)*smoothstep(.12,.39,h);
+      float moon = length(ray-normalize(vec3(.267,.51,-1.)));
+      dusk += vec3(.13,.24,.49)*exp(-moon*10.);
+      dusk = mix(dusk,vec3(2.1,2.04,1.81),1.-smoothstep(.044,.047,moon));
+      c = mix(c,dusk,nightMix);
+      cloud *= mix(vec3(1.),vec3(.036,.055,.108),nightMix);
+      alpha *= 1.-.53*nightMix;
+    }
     gl_FragColor = vec4(mix(c,cloud,alpha),1.);
   }
 `
