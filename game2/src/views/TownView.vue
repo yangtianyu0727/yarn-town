@@ -111,6 +111,12 @@ const veilOn = ref(false)
  * - loaded：3D 首帧就绪前盖一层「正在铺地…」，避免先看到空舞台再突然出现地面
  */
 const selected = ref<string | null>(null)
+const night = ref(false)
+function toggleNight() {
+  if (!game || !loaded.value || inside.value || inLevel.value || decorPick.value || roomShop.value) return
+  night.value = !night.value
+  game.setNight(night.value)
+}
 const locked = ref(false)
 const lockBlocked = ref(false)
 const inLevel = ref(false)
@@ -365,6 +371,10 @@ watch(
  */
 function onKeyDown(e: KeyboardEvent): void {
   const k = e.key.toLowerCase()
+  if (k === 'n' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    toggleNight()
+    return
+  }
   if (k === 'escape') {
     // 闯关浮层自己处理 Esc，这里直接放行，免得一按就退出关卡
     if (inLevel.value) return
@@ -645,6 +655,12 @@ function pickStyle(style: PickStyle): void {
       <!-- 右侧主区和副行：「去缠毛线」是宝石的唯一来源，永远在；
            下面那行只在街上显示，直接算出下一栋房还差几关 -->
       <div class="hudRight">
+        <button v-if="!inside && !inLevel" class="skySwitch" :class="{ dark: night }" :aria-pressed="night" title="切换昼夜 (N)" @click.stop="toggleNight">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+            <path v-if="!night" d="M20.8 15.3A9.4 9.4 0 018.7 3.2a9.5 9.5 0 1012.1 12.1Z"/>
+            <g v-else><circle cx="12" cy="12" r="5"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
+          </svg>{{ night ? '切到白天' : '切到夜晚' }} · N
+        </button>
         <button class="levelBtn" @click="openLevel">
           <span class="yarn" />
           去缠毛线
@@ -961,6 +977,13 @@ function pickStyle(style: PickStyle): void {
 }
 /* 主按钮「去缠毛线」。pointer-events: auto 是 HUD 里唯一放开鼠标的元素 ——
    整条 HUD 不接事件，只有这个按钮要能点 */
+.skySwitch {
+  order: 2; pointer-events: auto; display: flex; gap: 6px; align-items: center;
+  cursor: pointer; border: 1px dashed #ffffff94; border-radius: 24px;
+  padding: 9px 15px; color: #fff8dc; background: #34466b; font-weight: 700;
+  box-shadow: 0 0 0 2px #34466b, 0 4px 12px #211b3926; margin: 4px 2px;
+}
+.skySwitch.dark { background: #fff1ce; color: #79431f; box-shadow: 0 0 0 2px #ecc995; }
 .levelBtn {
   pointer-events: auto;
   display: flex;

@@ -283,6 +283,28 @@ export class TownGame {
   private lockState = false
   /** 半球光：进屋要压暗（屋里没天空，只剩草绿的地面色会把墙染绿） */
   private hemi!: THREE.HemisphereLight
+  private sun!: THREE.DirectionalLight
+  private nightTarget = 0
+  private readonly moonColor = new THREE.Color(0xaccaff)
+  private readonly nightFog = new THREE.Color(0x435484)
+
+  setNight(enabled: boolean): void {
+    this.nightTarget = enabled ? 1 : 0
+  }
+
+  private updateSky(dt: number): void {
+    const mix = this.world.nightMix
+    const target = this.inside ? 0 : this.nightTarget
+    if (mix.value === target) return
+    const n = mix.value = this.inside ? 0 : THREE.MathUtils.clamp(target ? mix.value + dt : mix.value - dt, 0, 1)
+    this.world.sunDisc.material.opacity = 1 - n
+    this.sun.color.setHex(0xfff2da).lerp(this.moonColor, n)
+    this.sun.intensity = 2.05 - n * 1.62
+    this.hemi.color.setHex(0xe7f4ff).lerp(this.moonColor, n)
+    this.hemi.groundColor.setHex(0x93a86a).lerp(this.nightFog, n)
+    this.hemi.intensity = this.inside ? HEMI_IN : HEMI_OUT - .82 * n
+    this.scene.fog?.color.setHex(0xd5e7f1).lerp(this.nightFog, n)
+  }
   private disposed = false
 
   /**
@@ -418,7 +440,7 @@ export class TownGame {
 
     // 太阳放在 +X+Z 的东南方向：房子都朝南，这样正脸是亮的、背面进阴影，
     // 从门口看过去有明暗层次。强度 2.05 配 ACES + 1.06 曝光是调平的结果
-    const sun = new THREE.DirectionalLight(0xfff2da, 2.05)
+    const sun = this.sun = new THREE.DirectionalLight(0xfff2da, 2.05)
     sun.position.set(28, 42, 22)
     sun.castShadow = true
     // 2048 的阴影图：再低屋檐下的影子会出锯齿，再高在集显上开始掉帧
@@ -1174,6 +1196,7 @@ export class TownGame {
     this.updateGrowing(dt)
     this.updateTransition(dt)
     this.updateRoomFade()
+    this.updateSky(dt)
     this.world.update(dt)
 
     if (!this.transition) {
