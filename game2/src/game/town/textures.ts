@@ -114,7 +114,7 @@ export function grassTexture(): THREE.Texture {
   // 大尺度渐变斑：草地因此有「起伏」和「不同草种」的感觉
   // 26 团、半径 46～146px，比 tile 大得多，平铺后就是低频色块；
   // 色标 0.73 起淡出，接缝两侧的浓度差不多，看不出重复的边界。
-  const blobTones = ['#93b662', '#abd07c', '#8bae58', '#b3d68a', '#9cbe69']
+  const blobTones = ['#91b55a', '#b6d45f', '#80aa60', '#ced97a', '#a7c354']
   for (let i = 0; i < 26; i++) {
     const x = rng() * size
     const y = rng() * size
@@ -136,7 +136,7 @@ export function grassTexture(): THREE.Texture {
     }
   }
 
-  const tones = ['#94b662', '#a5c877', '#8fb15b', '#abcc7e', '#99bb69']
+  const tones = ['#9dbb58', '#afcb68', '#94b658', '#b4ce70', '#a4c362']
   // 700 个中等斑点补「一撮一撮的草皮」，半径 2～10px；全用 wrapDot 画，
   // 所以跨边界也不会断。这一步之后草地才不是几团大色块糊出来的。
   for (let i = 0; i < 700; i++) {
@@ -165,38 +165,35 @@ export function grassTexture(): THREE.Texture {
 
 /** 广场石板：错缝铺装 */
 // 名字里的「广场」是旧版本的叫法，现在镇上没有广场，这张图只铺村道和门前小路。
-// 6 行错缝、每块宽 0.9～1.15 个行高：石板故意不方正，规整的格子一眼就是程序生成；
-// 每块再压一道 9% 白的高光，路面才对光有反应、不像一张贴纸。
+// 同一行共享分缝坐标；跨边界的石板复用同一组颜色和圆角。
 export function stoneTexture(): THREE.Texture {
-  const size = 256
+  const size = 512
   const [c, ctx] = createCanvas(size)
   const rng = makeRng(8821)
-
-  ctx.fillStyle = '#b9b0a0'
+  ctx.fillStyle = '#b59f84'
   ctx.fillRect(0, 0, size, size)
-
-  // 6 行 × 每行 8 块的错缝排布：奇数行整体错开半块，相邻行的竖缝永远对不上，
-  // 一眼才不像瓷砖。col 从 -1 起、到 7 止，是为了盖住左右边界外露的半块。
-  const rows = 6
-  const h = size / rows
-  for (let r = 0; r < rows; r++) {
-    const offset = (r % 2) * (h / 2)
-    for (let col = -1; col < 7; col++) {
-      const w = h * (0.9 + rng() * 0.25)
-      const x = col * h + offset
-      const y = r * h
-      const tone = 200 + Math.floor(rng() * 26)
-      ctx.fillStyle = `rgb(${tone},${tone - 6},${tone - 22})`
-      ctx.beginPath()
-      ctx.roundRect(x + 1.5, y + 1.5, w - 3, h - 3, 4)
-      ctx.fill()
-      // 每块石板一点高光
-      ctx.fillStyle = 'rgba(255,255,255,0.09)'
-      ctx.beginPath()
-      ctx.roundRect(x + 4, y + 3, w - 8, h * 0.4, 3)
-      ctx.fill()
+  const h = size / 6
+  for (let row = 0; row < 6; row++) {
+    const y = row * h, offset = row % 2 * h * .5
+    let left = offset
+    for (let col = 1; col <= 6; col++) {
+      const right = offset + col*h + (col === 6 ? 0 : (rng()-.5)*h*.34)
+      const tone = 209 + Math.floor(rng()*23), radius = 9 + rng()*9
+      const wash = ctx.createLinearGradient(0,y,0,y+h)
+      wash.addColorStop(0, '#fff2ce')
+      wash.addColorStop(.12, `rgb(${tone+7},${tone},${tone-16})`)
+      wash.addColorStop(.86, `rgb(${tone},${tone-10},${tone-26})`)
+      wash.addColorStop(1, '#b69879')
+      for (const x of [left,left-size]) {
+        ctx.fillStyle = wash
+        ctx.beginPath()
+        ctx.roundRect(x+2,y+2,right-left-4,h-4,radius)
+        ctx.fill()
+      }
+      left = right
     }
   }
+  for(let i=0;i<1550;i++) wrapDot(ctx,size,rng()*size,rng()*size,.5+rng()*1.8,i%2?'#fff6db42':'#9264401a')
   return finish(c)
 }
 

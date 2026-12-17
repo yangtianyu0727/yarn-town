@@ -694,11 +694,9 @@ export class TownWorld {
              当成屏幕色用，等于跳过了色调映射；现在它和其它材质一样要过
              post.ts 里的 ACES + sRGB，所以得反过来给「ACES 之后正好等于想要的色」
              那个输入值（用 .tmp/grade/solve-sky.mjs 数值反解出来的）。
-             最终呈现：天顶 RGB ≈ (0.36, 0.62, 0.91)，中线 ≈ (0.66, 0.84, 0.96)，
-             地平线暖白 ≈ (0.98, 0.95, 0.89)。改颜色请改这三组数的**目标色**再跑一遍
-             那个脚本，不要直接拿 hex 调 —— hex 会被转换一次，和这里不是一个空间。 */
-          topColor: { value: new THREE.Color().setRGB(0.0096, 0.2169, 1.3474, THREE.LinearSRGBColorSpace) },
-          midColor: { value: new THREE.Color().setRGB(0.0366, 0.4167, 1.816, THREE.LinearSRGBColorSpace) },
+             晴空目标 sRGB：天顶 (.32,.69,.83)，中线 (.56,.82,.90)，地平线保持暖白。 */
+          topColor: { value: new THREE.Color().setRGB(0.0381, 0.3347, 0.6626, THREE.LinearSRGBColorSpace) },
+          midColor: { value: new THREE.Color().setRGB(0.0837, 0.5954, 1.0849, THREE.LinearSRGBColorSpace) },
           bottomColor: { value: new THREE.Color().setRGB(2.543, 2.093, 1.242, THREE.LinearSRGBColorSpace) },
         },
         // GLSL 本体与「两段 smoothstep 为什么重叠」的说明都在 shaders/sky.glsl.ts

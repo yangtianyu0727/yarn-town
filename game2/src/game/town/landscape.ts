@@ -66,7 +66,7 @@ function natural() {
 
 function broadleaf(seed:number,bush=false) {
   const b=new Surface(), rand=lcg(seed)
-  const green=[0x7eac43,0x609750,0x97b94d,0x57905b][seed%4]!
+  const green=[0x8dae41,0x648b42,0xaabb50,0x4f8056][seed%4]!
   const fork=new V(.08,1.02,-.06)
   if(!bush) {
     b.limb(new V(0,-.12,0),fork,.224,.126,0x74503a,14)
@@ -97,7 +97,7 @@ function broadleaf(seed:number,bush=false) {
 // Use the same branch centres at every distance, replacing sprays with leaf clusters.
 function canopy(seed:number, bush:boolean) {
   const b=new Surface(), rand=lcg(seed)
-  const green=[0x7eac43,0x609750,0x97b94d,0x57905b][seed%4]!
+  const green=[0x8dae41,0x648b42,0xaabb50,0x4f8056][seed%4]!
   const fork=bush?new V():new V(.08,1.02,-.06)
   if(!bush) {
     b.limb(new V(0,-.12,0),fork,.224,.126)
@@ -298,5 +298,31 @@ export function meadow(root:T.Object3D, allow:(x:number,z:number)=>boolean, grou
     }
     batch.count=count
     patches(root,batch,5,10)
+
+    // 独立种子，扩展林缘时不改变镇内原有的花簇。
+    const edge=lcg(3810+id)
+    const border=new T.InstancedMesh(batch.geometry,mat,id?120:1300)
+    border.name='pasture-'+batch.name
+    border.receiveShadow=true
+    let used=0
+    for(let j=0;j<400 && used<border.count;j++) {
+      const z=20+edge()*37
+      const side=edge()<.5?-1:1
+      const x=side*(z<29?10.05+edge()*1.95:z<41?2.55+edge()*1.35:6.8+edge()*4.9)
+      for(let k=0;k<10 && used<border.count;k++) {
+        const px=x+(edge()-.5)*.95,pz=z+(edge()-.5)*1.45
+        const ax=Math.abs(px)
+        if(pz<29 && ax<10.2) continue
+        if(pz>=29 && pz<41 && (ax>4.25 || Math.abs(pz-31)<1.2 || Math.abs(pz-37)<1.2 || (px<0 && Math.abs(pz-39)<1.2))) continue
+        if(pz>=41 && (ax<6.6 || (ax<8.3 && Math.abs(pz-50)<1.6))) continue
+        dummy.position.set(px,.003,pz)
+        dummy.rotation.set(0,edge()*2*PI,(edge()-.5)*.3)
+        dummy.scale.setScalar((id?.67:.48)+edge()*.5)
+        dummy.updateMatrix();border.setMatrixAt(used,dummy.matrix)
+        border.setColorAt(used++,tint(0xfff6df,.82+.3*edge()))
+      }
+    }
+    border.count=used
+    patches(root,border,6,10)
   })
 }

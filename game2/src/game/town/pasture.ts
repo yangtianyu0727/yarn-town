@@ -25,6 +25,8 @@ export class Pasture {
   private ball = new T.SphereGeometry(1,12,9)
   private timber = new T.MeshStandardMaterial({roughness:.93})
   private fleece = new T.MeshStandardMaterial({roughness:1})
+  private contact = new T.PlaneGeometry(1.02,1.32)
+  private shade = new T.MeshBasicMaterial({color:0x382832,transparent:true,opacity:.36,depthWrite:false})
   private rotors:T.Group[]=[]
   private lambs:ReturnType<Pasture['lamb']>[]=[]
   private marker = new T.Mesh(new T.RingGeometry(.48,.54,40),new T.MeshBasicMaterial({color:0xffe059,side:T.DoubleSide}))
@@ -120,6 +122,12 @@ export class Pasture {
       group.castShadow=group.receiveShadow=true;this.root.add(group)
     }
     this.parts.clear()
+    const canvas=document.createElement('canvas');canvas.width=canvas.height=64
+    const ctx=canvas.getContext('2d')!
+    const fade=ctx.createRadialGradient(32,32,0,32,32,32)
+    fade.addColorStop(0,'#fff');fade.addColorStop(.44,'#ffffffbc');fade.addColorStop(1,'#ffffff00')
+    ctx.fillStyle=fade;ctx.fillRect(0,0,64,64)
+    this.shade.map=new T.CanvasTexture(canvas)
     this.lambs=names.map((_,i)=>this.lamb(i))
   }
   private box(x:number,y:number,z:number,w:number,h:number,d:number,c:number){
@@ -166,7 +174,8 @@ export class Pasture {
     pieces.forEach((p,j)=>mesh.setColorAt(j,p.userData.tint));root.clear();root.add(mesh)
     // Pose nodes are kept off-scene; one instanced draw per lamb.
     const rig=new T.Group();rig.add(head,coat);for(const p of pieces) if(!p.parent) rig.add(p)
-    const shadow=new T.Mesh(new T.CircleGeometry(.39,18),new T.MeshBasicMaterial({color:0x443126,transparent:true,opacity:.24,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.017;root.add(shadow)
+    const shadow=new T.Mesh(this.contact,this.shade)
+    shadow.rotation.x=-Math.PI/2;shadow.position.y=.017;root.add(shadow)
     return {root,pose:(t:number,moving:boolean,shorn:boolean)=>{
       const beat=Math.sin(t*7+i),breath=Math.sin(t*2+i)
       rig.position.y=moving?.035*Math.abs(beat):0;head.rotation.x=.09*breath+(moving?0:Math.pow(Math.max(0,Math.sin(t*.85+i)),6)*.7)
