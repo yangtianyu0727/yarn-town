@@ -1,8 +1,6 @@
 import * as T from 'three'
 import { weave } from './wool'
 import type { AABB } from './player'
-import { Avatar } from './avatar'
-
 export const names = ['奶糖','可可','云朵','杏仁','芝麻','芋圆','椰蓉','糯米']
 export const dyes = ['莓果红','湖水蓝','向日黄']
 export const paints = [0xe25369,0x39a4be,0xffb932]
@@ -10,7 +8,6 @@ export const shops = ['溪水洗毛房','花瓣染坊','风车纺线厂','彩梭
 export const stage = (step:number) => step < 2 ? step : 2 + (step-2)%7
 export const stalls = [[-5.4,31],[5.4,31],[5.4,37],[-5.4,37],[-3.3,39]] as const
 export const gate = [0,45.4] as const
-export type Pose = [number,number,number,number]
 export interface Progress { steps:number[]; dyes:number[]; next?:number }
 export function grow(p:Progress,now:number):Progress {
   if(p.steps.length>=names.length || now<(p.next??Infinity))return p
@@ -22,15 +19,12 @@ export const fresh = ():Progress => ({steps:[0,0,0,0],dyes:[0,0,0,0]})
 export class Pasture {
   root = new T.Group()
   progress = fresh()
-  x = 0; z = 25; yaw = 0; cameraYaw = 0; clockOffset = 0
-  escort = -1
-  online = false
+  x = 0; z = 25; yaw = 0; cameraYaw = 0
   private parts = new Map<T.BufferGeometry,T.Mesh[]>()
   private cube = new T.BoxGeometry()
   private ball = new T.SphereGeometry(1,12,9)
   private timber = new T.MeshStandardMaterial({roughness:.93})
   private fleece = new T.MeshStandardMaterial({roughness:1})
-  private friends = new Map<string,{avatar:Avatar, target:T.Vector3, angle:number}>()
   private rotors:T.Group[]=[]
   private lambs:ReturnType<Pasture['lamb']>[]=[]
   private marker = new T.Mesh(new T.RingGeometry(.48,.54,40),new T.MeshBasicMaterial({color:0xffe059,side:T.DoubleSide}))
@@ -183,17 +177,6 @@ export class Pasture {
       rig.updateMatrixWorld();pieces.forEach((p,j)=>mesh.setMatrixAt(j,p.matrixWorld));mesh.instanceMatrix.needsUpdate=true
     }}
   }
-  peers(peers:Record<string,Pose>,me:string){
-    for(const [id,f] of this.friends) if(!peers[id]) {this.root.remove(f.avatar.group,f.avatar.fx);this.friends.delete(id)}
-    for(const [id,[x,z,a]] of Object.entries(peers)) {
-      if(id===me) continue
-      let f=this.friends.get(id)
-      if(!f){
-        f={avatar:new Avatar(),target:new T.Vector3(),angle:a};this.friends.set(id,f);this.root.add(f.avatar.group,f.avatar.fx);f.avatar.group.position.set(x,0,z)
-      }
-      f.target.set(x,0,z);f.angle=a
-    }
-  }
   target(i:number):readonly [number,number]{
     const s=stage(this.progress.steps[i]!)
     if(s===1) return gate
@@ -213,10 +196,7 @@ export class Pasture {
   }
   update(dt:number,pos:T.Vector3,yaw:number){
     this.x=pos.x;this.z=pos.z;this.yaw=yaw
-    for(const {avatar,target,angle} of this.friends.values()) {
-      const p=avatar.group.position;avatar.group.rotation.y=angle;const d=p.distanceTo(target);p.lerp(target,1-Math.exp(-dt*4));avatar.update(dt,Math.min(2.2,d*4))
-    }
-    const time=(Date.now()+this.clockOffset)/1000
+    const time=Date.now()/1000
     for(const r of this.rotors) r.rotation.x=time*.65
     this.lambs.forEach(({root,pose},i)=>{
       const s=stage(this.progress.steps[i]!),t=time+i*3.2, wild=s===0
@@ -224,7 +204,7 @@ export class Pasture {
       const dir=i<4?1:-1
       const x=wild?dir*(3.9+4.4*(i%2)+1.4*Math.sin(.69*t)):s===1?-5.25+i*1.5:-4.8+3.2*(i%4)
       const z=wild?22.3+4*((i%4)>>1)+1.36*Math.sin(.9*t):s===1?42:47.5+5*(i>>2)+.38*Math.sin(t)
-      if(s===1 && (i===this.escort || (!this.online && i===this.selected))) {
+      if(s===1 && i===this.selected) {
         // Hug the lamb against the character's chest, away from the feet and rails.
         root.scale.setScalar(.65)
         root.position.set(pos.x-.36*Math.sin(yaw),.52,pos.z-.36*Math.cos(yaw))
