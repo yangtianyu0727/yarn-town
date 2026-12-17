@@ -47,6 +47,7 @@ import ShopDrawer from '@/components/ShopDrawer.vue'
 import RoomShop from '@/components/RoomShop.vue'
 import DecorPick, { type PickKind, type PickStyle } from '@/components/DecorPick.vue'
 import LevelOverlay from '@/components/LevelOverlay.vue'
+import FarmHud from '@/components/FarmHud.vue'
 
 /**
  * 内核实例和几个界面镜像。
@@ -127,6 +128,7 @@ const loadingTip = ref('正在铺地…')
 
 /** 3D 内核实例。和组件同生共死，卸载时必须 dispose，否则渲染循环会一直空转 */
 let game: TownGame | null = null
+function currentFarm(){return game!.farm}
 /** 首屏那两个兜底定时器（换文案 / 超时撤遮罩），卸载时一起清掉 */
 let bootTimers: number[] = []
 /** toast 的定时器句柄：连着弹两条时要清掉上一条的计时，不然新的会提前被撤掉 */
@@ -370,6 +372,7 @@ watch(
  * 否则玩游戏时按空格会突然被塞进屋里。
  */
 function onKeyDown(e: KeyboardEvent): void {
+  if (working.value || e.target instanceof HTMLInputElement) return
   const k = e.key.toLowerCase()
   if (k === 'n' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
     toggleNight()
@@ -462,7 +465,15 @@ function onKeyDown(e: KeyboardEvent): void {
  * 点不到关卡里的按钮），再暂停内核的「时间」——暂停不等于停渲染，
  * 背景小镇还留在那儿，回来时不会黑一下再重画。
  */
+const farmHud=ref<InstanceType<typeof FarmHud>|null>(null)
+const working=ref(false)
+function pauseCraft(on:boolean){
+  working.value=on
+  if(game) game.paused=on||inLevel.value
+  if(on && document.pointerLockElement) document.exitPointerLock()
+}
 function openLevel(): void {
+  if(working.value)return
   if (document.pointerLockElement) document.exitPointerLock()
   if (game) game.paused = true
   inLevel.value = true
@@ -470,6 +481,7 @@ function openLevel(): void {
 
 /** 关掉浮层，恢复内核时间。相机状态原样保留，回来还站在原地 */
 function closeLevel(): void {
+  farmHud.value?.cancelWeave()
   inLevel.value = false
   if (game) game.paused = false
 }
@@ -617,6 +629,7 @@ function pickStyle(style: PickStyle): void {
   <div class="town">
     <!-- 3D 画布宿主。ref 交给 TownGame 去挂 renderer，尺寸由 CSS 撑满整屏 -->
     <div ref="host" class="canvasHost" />
+    <FarmHud ref="farmHud" @craft="pauseCraft" @weave="openLevel" v-if="loaded" :farm="currentFarm()" :active="!inside && !inLevel && mode !== 'god' && !decorPick && !roomShop" />
 
     <!-- 顶部 HUD：左边是「我有多少宝石 / 下一步建什么 / 屋里叫什么」，
          右边是「去闯关 / 还差几关开下一栋」。整条不接鼠标，免得挡视角 -->
@@ -809,7 +822,7 @@ function pickStyle(style: PickStyle): void {
     <div v-if="toast" class="toast">{{ toast }}</div>
 
     <!-- 闯关浮层：挂载即盖满全屏，退出由它自己 emit exit -->
-    <LevelOverlay v-if="inLevel" @exit="closeLevel" />
+    <LevelOverlay v-if="inLevel" @woven="farmHud?.finishWeave()" @exit="closeLevel" />
 
     <!-- 首屏就绪前的遮罩。纯色底 + 一句进度，防止先看到空舞台 -->
     <div v-if="!loaded" class="loading">{{ loadingTip }}</div>

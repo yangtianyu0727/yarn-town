@@ -26,6 +26,7 @@ import { setShelfAnisotropy } from './shelves'
 import { setTableAnisotropy } from './tables'
 import { Player, type AABB } from './player'
 import { Avatar } from './avatar'
+import { Pasture } from './pasture'
 import { ColorGrade } from './post'
 import { ROOM, type BuiltRoom } from './rooms'
 import { EMPTY_CURB_RADIUS, TownWorld } from './world'
@@ -332,6 +333,7 @@ export class TownGame {
    * 外壳让它暂停（比如弹了结算面板）。只停玩家移动和交互检测，
    * 渲染和动画照跑 —— 面板背后的小镇还得是活的。
    */
+  readonly farm: Pasture
   paused = false
 
   /**
@@ -406,6 +408,7 @@ export class TownGame {
     this.addHouseObstacles()
     this.addGateObstacles()
     this.addFenceObstacles()
+    this.farm = new Pasture(this.world.root, this.obstacles)
     this.resize()
     this.syncFromState(false)
     // 花坛按算法分完款 → 交给 store 落盘（新档才有这一步，老档以存档为准）
@@ -1091,6 +1094,7 @@ export class TownGame {
    * 不然按空格进屋之后，空格会一直躺在 keys 里，Player 还得过滤一遍。
    */
   private onKeyDown = (e: KeyboardEvent): void => {
+    if (this.paused || e.target instanceof HTMLInputElement) return
     const k = e.key.toLowerCase()
     if (['w', 'a', 's', 'd', 'shift', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       this.keys.add(k)
@@ -1255,6 +1259,8 @@ export class TownGame {
     }
 
     this.updateAvatar(dt)
+    this.farm.cameraYaw = this.player.yaw
+    if (!this.inside) this.farm.update(dt, this.player.position, this.player.facing)
 
     this.world.setHighlight(this.nearPlot, this.getState().activeIds)
     // 阴影只在有变化的那一帧重画。三路来源：本类自己改过场景（建房 / 家具）、

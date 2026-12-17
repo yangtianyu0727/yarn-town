@@ -190,6 +190,7 @@ export function mountainValley(root:T.Object3D) {
     for(let j=0;j<=24;j++) for(let i=0;i<sectors;i++) {
       const a=i*2*PI/sectors, t=j/24
       const v=polar(a,radius+t*width,0)
+      if(v.z>0) v.z+=18*T.MathUtils.smoothstep(v.z,25,43)*(1-T.MathUtils.smoothstep(Math.abs(v.x),13,45))
       const ridge=1-Math.abs(t*2-1+.38*(noise(v.x/39,v.z/39)-.5))
       const rock=1-Math.abs(2*noise(v.x/15,v.z/15)-1)
       const detail=noise(v.x/5,v.z/5)
@@ -230,8 +231,9 @@ export function mountainValley(root:T.Object3D) {
   for(let i=0;i<forest.count;i++) {
     const a=rand()*PI*2,r=27+rand()*21
     const pos=polar(a,r,-.08)
-    if(Math.abs(pos.x)<16 && Math.abs(pos.z)<31 || Math.hypot(pos.x+30,pos.z-12)<5 || Math.hypot(pos.x-31,pos.z+14)<5) { i--; continue }
+    if(Math.abs(pos.x)<16 && pos.z > -31 && pos.z < 43 || Math.hypot(pos.x+30,pos.z-12)<5 || Math.hypot(pos.x-31,pos.z+14)<5) { i--; continue }
     const s=.48+noise(pos.x/12,pos.z/12)*.86+rand()*.54
+    if(pos.z>32 && Math.abs(pos.x)<25) pos.z+=18*(i%7)/6
     dummy.position.copy(pos); dummy.scale.set(s*.92,s,s*.92); dummy.rotation.y=a*3
     dummy.updateMatrix(); forest.setMatrixAt(i,dummy.matrix)
     forest.setColorAt(i,tint(0xe7efdc,.64+rand()*.67))

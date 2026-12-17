@@ -4,7 +4,7 @@ import TownView from '@/views/TownView.vue'
 
 declare const __TOWN_COVER__: string
 const cover = __TOWN_COVER__
-const started = ref(false)
+const started = ref(/^#farm=(new|\d{10}|[A-F0-9]{16})$/.test(location.hash))
 </script>
 
 <template>
