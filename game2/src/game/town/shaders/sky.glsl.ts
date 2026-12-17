@@ -48,7 +48,8 @@ export const SKY_FRAG = /* glsl */ `
     vec2 loops = uv*52.0 + vec2(detail,field)*.48;
     cloud *= 1.0 + cloudWool*(texture2D(woolMap,loops).r-woolMean);
     if (nightMix > 0.0) {
-      vec3 dusk = mix(vec3(.122,.114,.215),vec3(.005,.013,.054),smoothstep(.06,.77,h));
+      vec3 dusk = mix(vec3(.19,.105,.202),vec3(.008,.018,.065),smoothstep(.04,.75,h));
+      dusk += vec3(.095,.043,.024) * exp(-abs(h-.095)*11.);
       // Stereographic projection: no longitude seam or polar pinching.
       vec2 fieldUV = ray.xz / (1.0 + max(h,0.0)) * 74.0;
       vec2 cell = floor(fieldUV);
