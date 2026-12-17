@@ -31,7 +31,7 @@ import {
 import { PATTERN_SIZE, patternFor } from '@/game/level/patterns'
 import { BALL_CAPACITY, buildLevel } from '@/game/level/generate'
 
-const emit = defineEmits<{ exit: [] }>()
+const emit = defineEmits<{ exit: []; woven: [] }>()
 const store = useGame()
 
 interface Ball {
@@ -707,6 +707,7 @@ function settle(): void {
       const stars = starsFor(peak.value, colorCount.value)
       const gained = store.settleLevel(peak.value, colorCount.value).gained
       result.value = { stars, gained }
+      emit('woven')
       modalTimer = window.setTimeout(() => {
         modalUp.value = true
       }, 1100)

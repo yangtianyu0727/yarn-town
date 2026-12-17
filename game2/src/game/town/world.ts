@@ -787,6 +787,7 @@ export class TownWorld {
       ),
     )
 
+    this.root.add(flat(25, 42, grass, 0, 39.8, .002, 3.6))
     // 村道：一条完整的带状路面，从南门通到北头
     const roadMat = new THREE.MeshStandardMaterial({
       map: stoneMap(),
@@ -827,6 +828,9 @@ export class TownWorld {
     // 拆成变量只为织毛线：它跟村道是同一片地面，针脚必须共用同一套
     const dirtMat = new THREE.MeshStandardMaterial({ map: dirtMap(), color: 0xcbbfa6, roughness: 1 })
     yarnify(dirtMat, YARN_GROUND)
+    this.root.add(flat(3.4, 15, dirtMat, 0, 36.6, .004, 1.6))
+    for (const z of [31, 37]) this.root.add(flat(12, 2, dirtMat, 0, z, .009, 1.6))
+    this.root.add(flat(4, 1.8, dirtMat, -2, 39, .009, 1.6))
     this.root.add(
       flat(
         3.4,
@@ -2262,10 +2266,10 @@ export class TownWorld {
     const trees: [number, number, number][] = [
       [-19, 22, 1.0], [-24, 12, 0.9], [-20, 2, 1.1], [-25, -10, 1.0],
       [19, 24, 0.95], [24, 14, 1.05], [20, 2, 0.95], [26, -8, 1.1],
-      [-18, -22, 1.0], [18, -21, 1.05], [-9, 24, 0.85], [9, 26, 0.9],
+      [-18, -22, 1.0], [18, -21, 1.05], [-13, 24, 0.85], [13, 26, 0.9],
       [-30, -24, 1.2], [32, -24, 1.2], [-33, 16, 1.25], [34, 18, 1.2],
       [-11, -30, 1.15], [13, -31, 1.1], [-28, 32, 1.2], [30, 33, 1.15],
-      [-44, -6, 1.3], [46, 4, 1.3], [0, 36, 1.2], [5, -40, 1.25],
+      [-44, -6, 1.3], [46, 4, 1.3], [-10,43,1.2],[10,43,1.1],[-10,49,1.3],[10,49,1.4],[-10,55,1.1],[10,55,1.2],[-6,58,1.3],[0,58,1.2],[6,58,1.4], [5, -40, 1.25],
     ]
     trees.forEach(([x, z, s]) => {
       const t = gardenTree(x + z * 7)

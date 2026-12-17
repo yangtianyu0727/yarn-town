@@ -191,7 +191,7 @@ export const FIRST_UNLOCK = HOUSES[0]?.unlock ?? 0
 export const SPAWN = { x: 0, z: 25, yaw: 0, pitch: 0 }
 
 /** 南门门洞半宽 / 门外土路最远能走到的 z（放开门洞走廊用） */
-export const GATE = { halfWidth: 1.5, outsideZ: 25 }
+export const GATE = { halfWidth: 1.5, outsideZ: 58 }
 
 /**
  * 村道中心线：从南门 (0, 18) 一路蜿蜒到北头 (-0.8, -17.6)。
