@@ -705,9 +705,10 @@ function settle(): void {
     if (!settled) {
       settled = true
       const stars = starsFor(peak.value, colorCount.value)
-      const gained = store.settleLevel(peak.value, colorCount.value).gained
-      result.value = { stars, gained }
       emit('woven')
+      const gained = store.life.ready && store.order?.target===store.life.dye
+        ? store.settleLevel(peak.value, colorCount.value).gained : 0
+      result.value = { stars, gained }
       modalTimer = window.setTimeout(() => {
         modalUp.value = true
       }, 1100)
@@ -744,9 +745,6 @@ function retry(): void {
   startLevel()
 }
 
-function nextLevel(): void {
-  startLevel()
-}
 
 /* ---------------------------------------------------------------- 生命周期 */
 
@@ -783,7 +781,7 @@ const mmss = computed(() => {
     <!-- 顶栏：回小镇、关卡名、计时（计时只展示，不参与任何判定） -->
     <div class="topbar">
       <button class="ghost" @click="emit('exit')">← 回小镇</button>
-      <div class="lv">第 {{ levelNo }} 关 · {{ patternName }}</div>
+      <div class="lv">{{ store.order?.item.name }} · 第 {{ levelNo }} 关 · {{ patternName }}</div>
       <div class="time">{{ mmss }}</div>
     </div>
 
@@ -938,14 +936,14 @@ const mmss = computed(() => {
           <div class="stars">
             <span v-for="i in 3" :key="i" :class="{ lit: i <= (result?.stars ?? 0) }">★</span>
           </div>
-          <h2>解开了</h2>
+          <h2>{{ store.order?.item.name }}织好了</h2>
+          <p>送给{{ store.order?.house }}的{{ store.order?.who }}，领取委托报酬。</p>
           <p class="sub">
             「{{ patternName }}」整幅都拆下来了，球堆也正好用完 —— 最多时只有 {{ peak }} 颗球在候补槽里等着
           </p>
-          <p class="gain">宝石 +{{ result?.gained ?? 0 }}</p>
+          <p class="gain">金币 +{{ result?.gained ?? 0 }}</p>
           <div class="actions">
-            <button class="primary" @click="nextLevel">下一关</button>
-            <button class="ghost" @click="emit('exit')">回小镇建造</button>
+            <button class="primary" @click="emit('exit')">返回织造坊 · 按 J 送货</button>
           </div>
         </template>
         <template v-else>

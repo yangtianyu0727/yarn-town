@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {ref,onUnmounted} from 'vue'
 import {dyes,paints} from '@/game/town/pasture'
+import {useGame} from '@/stores/useGame'
+const store=useGame()
 const props=defineProps<{shear:boolean;name:string;initial:number}>()
 const emit=defineEmits<{done:[color:number];cancel:[]}>()
 const parts=['后腿','背部','肩侧'],cut=ref<number[]>([]),moving=ref(-1),color=ref(props.initial)
@@ -30,7 +32,7 @@ onUnmounted(()=>clearTimeout(timer))
 <g fill="#553536"><circle cx="302" cy="75" r="7"/><circle cx="339" cy="75" r="7"/><ellipse cx="321" cy="94" rx="6" ry="4"/></g></svg>
 <button v-for="(part,i) in parts" :key="part" class="tuft" :class="{clipping:moving===i,cut:cut.includes(i)}" :style="{left:14+i*18+'%',top:i===1?'15%':'22%'}" :disabled="moving!==-1||cut.includes(i)" @click="run(i)">{{part}}</button>
 </div>
-<template v-else><div class="scene dye" :class="{dip:moving!==-1}"><div class="wool"></div><div class="vat"></div></div>
+<template v-else><p v-if="store.order"><b>委托指定 · {{dyes[store.order.target]}} {{store.order.item.name}}</b><br/>{{color===store.order.target?'颜色相符':'颜色不符，无法获得金币，可重新染色'}}</p><div class="scene dye" :class="{dip:moving!==-1}"><div class="wool"></div><div class="vat"></div></div>
 <button v-for="(label,j) in dyes" :key="label" class="swatch" :aria-pressed="color===j" :style="{borderBottomColor:'#'+paints[j]!.toString(16)}" :disabled="moving!==-1" @click="color=j">{{label}}</button>
 <button class="start" :disabled="moving!==-1" @click="run(0)">{{moving===-1?'开始染色':'正在浸染…'}}</button></template>
 </section></div></Teleport>

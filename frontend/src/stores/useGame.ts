@@ -1,7 +1,7 @@
 /**
  * 全局存档与商店（Pinia store）。
  *
- * 这个文件管着玩家「攒下来的东西」：宝石、建好的地块、通关进度与星级、
+ * 这个文件管着玩家「攒下来的东西」：金币、建好的地块、通关进度与星级、
  * 屋里的家具、街边的花坛路灯、每间屋的书架和桌子款式。
  *
  * 三条贯穿全文件的规矩：
@@ -69,7 +69,9 @@ const SAVE_VERSION = 5
  * 是正常的，读的时候一律按「空对象」处理，再由 init/migrate 函数补默认值。
  * 别把它们标成必填，否则读老档时类型对得上、运行时却全是 undefined。
  */
+import { sunset, newLife, letter, type Life } from '@/game/neighborhood'
 interface SaveData {
+  life?: Life
   gems: number
   built: Record<string, BuildingId>
   level: number
@@ -263,14 +265,50 @@ function loadSave(): SaveData | null {
  * 1. 先读盘（`loadSave`）；
  * 2. 判断是不是老档（`sv` 缺失或小于当前版本）；
  * 3. **先迁移装饰再赋值** —— `migrateDecor` 会算出该退多少钱（`refund`），
- *    这个钱要加在初始宝石上，所以必须在 `gems` 建 ref 之前算完；
+ *    这个钱要加在初始金币上，所以必须在 `gems` 建 ref 之前算完；
  * 4. 家具 / 书架 / 桌子各自再补一遍默认款（老档字段缺失）。
  *
  * 第 3 步顺序错了会导致退款丢失：先建 `gems` 再加 refund，
- * 玩家就看到宝石数对不上，而且下次启动不会再退第二次。
+ * 玩家就看到金币数对不上，而且下次启动不会再退第二次。
  */
 export const useGame = defineStore('game', () => {
   const saved = loadSave()
+  const life = ref({...newLife(), ...saved?.life})
+  const order = computed(()=>letter(life.value,life.value.active))
+  if(saved?.life?.ready && saved.life.legacyDye===undefined && [0,1,2].includes(saved.life.dye))life.value.legacyDye=saved.life.dye
+  if(life.value.ready && life.value.dye!==order.value?.target)life.value.ready=false
+  function accept(id:string){
+    const req = letter(life.value,id)
+    if(life.value.minute < sunset && !life.value.active && req){
+      life.value.rush=req.urgent
+      life.value.active=id
+    }
+  }
+  function weaveOrder(dye:number){
+    if(life.value.minute>=sunset)return false
+    if(!order.value || life.value.ready || dye!==order.value.target) return false
+    life.value.dye=dye
+    life.value.ready=true
+    return true
+  }
+  function deliver(id:string){
+    const req=order.value
+    if(life.value.minute>=sunset || !req || req.id!==id || !life.value.ready || life.value.dye!==req.target) return 0
+    life.value.done[id]=(life.value.done[id]??0)+1
+    life.value.legacyDye=-1
+    life.value.active=''
+    life.value.ready=false
+    life.value.rush=false
+    gems.value+=req.reward
+    return req.reward
+  }
+  function repaint(color:string){
+    const {home,paint}=life.value
+    if(!home || gems.value<10 || paint[home]===color || !/^#[0-9a-f]{6}$/i.test(color)) return false
+    gems.value-=10
+    paint[home]=color
+    return true
+  }
   const isV1 = (saved?.sv ?? 1) < SAVE_VERSION
   const migrated = migrateDecor(saved?.decor, isV1)
 
@@ -285,7 +323,7 @@ export const useGame = defineStore('game', () => {
    * 场景自带那 17 处花坛的款式。
    *
    * 以前是每次进游戏按「四款轮流 + 就近避让」现算，不落盘 —— 反正玩家改不了。
-   * 现在能换款了，就得记住：不然换完一刷新又变回去，等于白花 5 颗宝石。
+   * 现在能换款了，就得记住：不然换完一刷新又变回去，等于白花 5 枚金币。
    * 新档这里先是空的，第一帧由 `adoptBeds` 把现算的结果收进来。
    */
   const beds = ref<Record<string, FlowerStyle>>(sanitizeStyles(saved?.beds, FLOWER_ORDER))
@@ -341,7 +379,7 @@ export const useGame = defineStore('game', () => {
    * 把场景现算出来的默认款式收进存档（花坛 / 路灯共用）。
    *
    * 只在「存档里还没有这一处」时才写，已经有的以存档为准 ——
-   * 玩家花 5 颗宝石换过的款式不能被启动算法覆盖掉。
+   * 玩家花 5 枚金币换过的款式不能被启动算法覆盖掉。
    * 反过来，存档里多出来的 key（场景改过、那一处没了）要丢掉。
    */
   function adoptStyles<T extends string>(
@@ -371,19 +409,15 @@ export const useGame = defineStore('game', () => {
   }
 
   /**
-   * 进屋还差几关。0 = 已解锁。
-   *
-   * 只看累计通关数，跟宝石、地块数量无关 —— 房子是闯关的奖励。
+   * 保留旧的门口查询接口，所有住宅均可自由访问。
    */
-  function doorNeed(houseId: string): number {
-    const def = HOUSE_BY_ID[houseId]
-    if (!def) return 0
-    return Math.max(0, def.unlock - cleared.value)
+  function doorNeed(_houseId: string): number {
+    return 0
   }
 
   /** 这栋房现在能不能进 */
   function doorOpen(houseId: string): boolean {
-    return doorNeed(houseId) === 0
+    return houseId===life.value.home
   }
 
   const townState = computed(() => ({
@@ -404,7 +438,7 @@ export const useGame = defineStore('game', () => {
     if (built.value[plotId]) return { ok: false, reason: '这里已经建好了' }
     if (!activeIds.value.includes(plotId)) return { ok: false, reason: '先把当前区建完' }
     const price = BUILDINGS[def.building].price
-    if (gems.value < price) return { ok: false, reason: `还差 ${price - gems.value} 宝石` }
+    if (gems.value < price) return { ok: false, reason: `还差 ${price - gems.value} 金币` }
     return { ok: true, reason: '' }
   }
 
@@ -464,6 +498,7 @@ export const useGame = defineStore('game', () => {
     built.value = {}
     level.value = 1
     best.value = {}
+    life.value.layout=null
     furni.value = {}
     owned.value = []
     decor.value = {}
@@ -504,24 +539,25 @@ export const useGame = defineStore('game', () => {
     if (!def) return { ok: false, reason: '没有这件家具', price: 0 }
     if (def.slot !== slot) return { ok: false, reason: '这个位置放不下它', price: 0 }
     if (!HOUSE_BY_ID[houseId]) return { ok: false, reason: '这栋房不存在', price: 0 }
-    if (!doorOpen(houseId)) return { ok: false, reason: '这屋还没开', price: 0 }
+    if (!doorOpen(houseId)) return { ok: false, reason: '只能布置自己的家', price: 0 }
     if (furniAt(houseId, slot) === id) return { ok: false, reason: '已经摆着了', price: 0 }
 
     const price = ownsFurni(id) ? 0 : def.price
     if (gems.value < price) {
-      return { ok: false, reason: `还差 ${price - gems.value} 颗宝石`, price }
+      return { ok: false, reason: `还差 ${price - gems.value} 枚金币`, price }
     }
     gems.value -= price
     if (price > 0) owned.value = [...owned.value, id]
-    furni.value = { ...furni.value, [`${houseId}:${slot}`]: id }
+    // 自由布置只入库，保留旧存档的固定槽位。
+    if (!life.value.layout) furni.value = { ...furni.value, [`${houseId}:${slot}`]: id }
     return { ok: true, reason: '', price }
   }
 
   /**
-   * 在花坛位上种一款花：40 颗宝石，一手交钱一手交货。
+   * 在花坛位上种一款花：40 枚金币，一手交钱一手交货。
    *
    * 不再有花坛券 —— 攒券那套是「每关白拿一个」的思路，
-   * 但玩家真正想要的是「宝石够了就能买」，所以门槛只剩钱。
+   * 但玩家真正想要的是「金币够了就能买」，所以门槛只剩钱。
    */
   function buyFlower(
     spotId: string,
@@ -535,7 +571,7 @@ export const useGame = defineStore('game', () => {
 
     const price = DECOR.flower.price
     if (gems.value < price) {
-      return { ok: false, reason: `还差 ${price - gems.value} 颗宝石`, price }
+      return { ok: false, reason: `还差 ${price - gems.value} 枚金币`, price }
     }
     gems.value -= price
     decor.value = { ...decor.value, [spotId]: { kind: 'flower', style } }
@@ -543,7 +579,7 @@ export const useGame = defineStore('game', () => {
   }
 
   /**
-   * 给已经种好/立好的装饰换一款，5 颗宝石。
+   * 给已经种好/立好的装饰换一款，5 枚金币。
    *
    * `id` 可能是玩家自己那十处（`d2`、`d1` 这种），也可能是场景自带的
    * （`road-0` / `bed-h1-0` / `street-0`）—— 前者记在 `decor`、
@@ -571,7 +607,7 @@ export const useGame = defineStore('game', () => {
 
     const price = kind === 'flower' ? FLOWER_SWAP : LAMP_SWAP
     if (gems.value < price) {
-      return { ...none, reason: `换一款要 ${price} 颗宝石，还差 ${price - gems.value} 颗`, price }
+      return { ...none, reason: `换一款要 ${price} 枚金币，还差 ${price - gems.value} 颗`, price }
     }
     gems.value -= price
     if (isSpot) {
@@ -585,7 +621,7 @@ export const useGame = defineStore('game', () => {
   }
 
   /**
-   * 在路灯位立一盏灯：50 颗宝石，款式在面板里挑。
+   * 在路灯位立一盏灯：50 枚金币，款式在面板里挑。
    *
    * 跟花坛一样，四款一个价 —— 挑款式不该变成挑价格。
    */
@@ -600,7 +636,7 @@ export const useGame = defineStore('game', () => {
     if (!LAMP_ORDER.includes(style)) return { ok: false, reason: '没有这一款', price: 0 }
     const price = DECOR.lamp.price
     if (gems.value < price) {
-      return { ok: false, reason: `还差 ${price - gems.value} 颗宝石`, price }
+      return { ok: false, reason: `还差 ${price - gems.value} 枚金币`, price }
     }
     gems.value -= price
     decor.value = { ...decor.value, [spotId]: { kind: 'lamp', style } }
@@ -621,7 +657,7 @@ export const useGame = defineStore('game', () => {
   ): { ok: boolean; reason: string; price: number; same: boolean } {
     const none = { ok: false, reason: '', price: 0, same: false }
     if (!HOUSE_BY_ID[houseId]) return { ...none, reason: '这栋房不存在' }
-    if (!doorOpen(houseId)) return { ...none, reason: '这屋还没开' }
+    if (!doorOpen(houseId)) return { ...none, reason: '只能布置自己的家' }
     if (!SHELF_ORDER.includes(style)) return { ...none, reason: '没有这一款' }
 
     const cur = furniAt(houseId, 'wall')
@@ -630,7 +666,7 @@ export const useGame = defineStore('game', () => {
       if (gems.value < SHELF_SWAP) {
         return {
           ...none,
-          reason: `换一款要 ${SHELF_SWAP} 颗宝石，还差 ${SHELF_SWAP - gems.value} 颗`,
+          reason: `换一款要 ${SHELF_SWAP} 枚金币，还差 ${SHELF_SWAP - gems.value} 颗`,
           price: SHELF_SWAP,
         }
       }
@@ -642,7 +678,7 @@ export const useGame = defineStore('game', () => {
     // 空位（或者被碗柜、花架占着）→ 按买家具算
     const price = ownsFurni('shelf') ? 0 : FURNI.shelf.price
     if (gems.value < price) {
-      return { ...none, reason: `还差 ${price - gems.value} 颗宝石`, price }
+      return { ...none, reason: `还差 ${price - gems.value} 枚金币`, price }
     }
     gems.value -= price
     if (price > 0) owned.value = [...owned.value, 'shelf']
@@ -666,7 +702,7 @@ export const useGame = defineStore('game', () => {
   ): { ok: boolean; reason: string; price: number; same: boolean } {
     const none = { ok: false, reason: '', price: 0, same: false }
     if (!HOUSE_BY_ID[houseId]) return { ...none, reason: '这栋房不存在' }
-    if (!doorOpen(houseId)) return { ...none, reason: '这屋还没开' }
+    if (!doorOpen(houseId)) return { ...none, reason: '只能布置自己的家' }
     if (!TABLE_ORDER.includes(style)) return { ...none, reason: '没有这一款' }
 
     const cur = furniAt(houseId, 'main')
@@ -675,7 +711,7 @@ export const useGame = defineStore('game', () => {
       if (gems.value < TABLE_SWAP) {
         return {
           ...none,
-          reason: `换一款要 ${TABLE_SWAP} 颗宝石，还差 ${TABLE_SWAP - gems.value} 颗`,
+          reason: `换一款要 ${TABLE_SWAP} 枚金币，还差 ${TABLE_SWAP - gems.value} 颗`,
           price: TABLE_SWAP,
         }
       }
@@ -688,7 +724,7 @@ export const useGame = defineStore('game', () => {
     const had = ownsFurni('table') || ownsFurni('tableSet') || ownsFurni('longSet')
     const price = had ? 0 : FURNI.table.price
     if (gems.value < price) {
-      return { ...none, reason: `还差 ${price - gems.value} 颗宝石`, price }
+      return { ...none, reason: `还差 ${price - gems.value} 枚金币`, price }
     }
     gems.value -= price
     if (!ownsFurni('table')) owned.value = [...owned.value, 'table']
@@ -707,9 +743,10 @@ export const useGame = defineStore('game', () => {
    * 不然玩家开一次游戏什么都没买就关掉，下次启动又被当成 v1 再退一次钱。
    */
   watch(
-    [gems, built, level, best, furni, owned, decor, beds, lamps, shelves, tables],
+    [life, gems, built, level, best, furni, owned, decor, beds, lamps, shelves, tables],
     () => {
       const data: SaveData = {
+        life: life.value,
         gems: gems.value,
         built: built.value,
         level: level.value,
@@ -742,6 +779,7 @@ export const useGame = defineStore('game', () => {
  * UI 只读状态、只调动作，不要自己去改 ref，否则存档写回会跳过校验。
  */
   return {
+    life, order, accept, weaveOrder, deliver, repaint,
     gems,
     built,
     level,

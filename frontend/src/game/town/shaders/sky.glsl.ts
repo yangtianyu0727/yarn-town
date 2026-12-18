@@ -13,7 +13,7 @@ export const SKY_FRAG = /* glsl */ `
   uniform vec3 bottomColor;
   uniform sampler2D cloudMap;
   uniform float skyTime;
-  uniform float nightMix;
+  uniform float nightMix, weather;
   uniform sampler2D woolMap;
   uniform float woolMean, cloudWool;
   varying vec3 vRay;
@@ -47,6 +47,13 @@ export const SKY_FRAG = /* glsl */ `
     cloud += vec3(1.55,1.26,.90)*rim;
     vec2 loops = uv*52.0 + vec2(detail,field)*.48;
     cloud *= 1.0 + cloudWool*(texture2D(woolMap,loops).r-woolMean);
+    if (weather > .5) {
+      float billow = smoothstep(.18,.75,field + .14*detail);
+      vec3 mist = weather > 2.5 ? vec3(.17,.24,.33) : weather > 1.5 ? vec3(.62,.74,.87) : vec3(.40,.48,.60);
+      c = mix(mist*1.65, mist*.74, smoothstep(.0,.78,h));
+      cloud = mist*(.82+.63*billow+.24*light);
+      alpha = .36+.59*billow;
+    }
     if (nightMix > 0.0) {
       vec3 dusk = mix(vec3(.19,.105,.202),vec3(.008,.018,.065),smoothstep(.04,.75,h));
       dusk += vec3(.095,.043,.024) * exp(-abs(h-.095)*11.);

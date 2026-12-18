@@ -1,12 +1,17 @@
 import * as T from 'three'
+import { buildAteliers } from './hamlet'
 import { weave } from './wool'
 import type { AABB } from './player'
 export const names = ['奶糖','可可','云朵','杏仁','芝麻','芋圆','椰蓉','糯米']
-export const dyes = ['莓果红','湖水蓝','向日黄']
-export const paints = [0xe25369,0x39a4be,0xffb932]
+import { paints } from '../neighborhood'
+export { dyes, paints } from '../neighborhood'
 export const shops = ['溪水洗毛房','花瓣染坊','风车纺线厂','彩梭织造坊']
 export const stage = (step:number) => step < 2 ? step : 2 + (step-2)%7
 export const stalls = [[-5.4,31],[5.4,31],[5.4,37],[-5.4,37],[-3.3,39]] as const
+export const workshopSites = shops.map((name,i) => {
+  const [a,z] = stalls[i]!
+  return {name, x:Math.sign(a)*8.2, z}
+})
 export const gate = [0,45.4] as const
 export interface Progress { steps:number[]; dyes:number[]; next?:number }
 export function grow(p:Progress,now:number):Progress {
@@ -57,54 +62,49 @@ export class Pasture {
     for(const x of [-6,0,6]) block(x,58,1.1,1.1,5)
     this.box(0,2.45,44,3.6,.3,.32,wood)
     this.sign('松林羊圈',0,2.43,43.8,0)
+    const sites:[number,number,number][]=[]
     shops.forEach((name,i)=>{
-      const [a,z]=stalls[i]!, side=Math.sign(a), x=side*8.2
+      const [a,z]=stalls[i]!, side=Math.sign(a), x=workshopSites[i]!.x
       const roof=[0x318c92,0xcd5866,0xd38330,0x7961a4][i]!
-      block(x,z,4.4,4,4.4); block(a,z,1.3,1.65,1)
-      this.box(x,1.32,z,4.4,2.64,4,0xffdfa2)
-      this.box(x,.19,z,4.48,.38,4.08,0x996958)
-      this.box(x+side,3.25,z-1, .66,2.2,.64,0xaf6452)
-      this.box(x+side,4.32,z-1,.81,.22,.79,cream)
-      for(const s of [-1,1]) {
-        for(const end of [-1,1]) this.box(x+end*2.17,1.39,z+s*1.96,.17,2.78,.17,wood)
-        for(let j=0;j<6;j++) this.box(x,3.92-j*.226,z+s*(.23+j*.43),5.16,.22,.59,roof).rotation.x=s*.49
-        this.box(x,2.7,z+s*2.41,5.24,.16,.17,cream)
-        for(const end of [-1,1]) {
-          this.box(x+end,1.48,z+s*2.04,1.15,1.24,.13,wood)
-          for(const k of [-1,1]) this.box(x+end+k*.245,1.48,z+s*2.12,.42,1.03,.06,0xffc568)
-        }
-        this.box(x-side*2.24,1.35,z+s*1.4,.15,1.36,.81,wood)
-        this.box(x-side*2.34,1.35,z+s*1.4,.08,1.12,.64,0xffc568)
-      }
-      for(let j=0;j<9;j++) this.box(x,2.68+j*.15,z,4.4,.16,4-j*.44,cream)
-      this.box(x-side*2.21,1.04,z,.17,2.08,1.45,wood)
-      // 半木山墙、瓦脊、拱窗、条纹雨篷和挑檐灯
-      const front=x-side*2.38
-      this.box(x,4.06,z,5.32,.21,.24,wood)
+      sites.push([x,z,roof])
+      block(x,z,4.5,5,4.4); block(a,z,1.3,1.65,1)
+      const front=x-side*2.22
+      this.box(x,.085,z,4.5,.17,5,0xb88665)
+      // 临街挑廊独立落柱，托住雨篷、灯笼和招牌。
       for(const k of [-1,1]) {
-        this.box(front,3.31,z+k*1.18,.21,.17,2.78,wood).rotation.x=k*.49
-        this.box(front,1.36,z+k*1.4,.12,.079,.92,wood)
-        this.box(front,1.36,z+k*1.4,.12,1.17,.065,wood)
-        this.box(front,.71,z+k*1.4,.35,.13,1.08,cream)
-        this.box(front-side*.23,2.13,z+k*1.75,.21,.34,.21,0xffbf48)
-        for(const y of [1.93,2.32])this.box(front-side*.23,y,z+k*1.75,.29,.07,.29,wood)
-        for(let j=0;j<6;j++)this.box(x-2+j*.8,.35,z+k*2.09,.75,.24,.1,j%2?0xbd9378:0xd8ae8d)
-        for(const u of [-1,1])this.box(x+u*1.55,1.4,z+k*2.12,.17,1.38,.13,roof)
+        if (k === -1) continue // 北侧留出进屋的门廊
+        this.box(front,1.32,z+k*1.13,.15,2.64,.15,wood)
+        this.box(front,2.3,z+k*1.39,.16,.12,.66,wood)
+        this.box(front,2.02,z+k*1.6,.24,.38,.24,0xffbc4e)
+        for(const h of [1.81,2.23])this.box(front,h,z+k*1.6,.3,.07,.3,wood)
+        this.box(front,.33,z+k*1.62,.46,.42,.86,0xb06341)
+        for(let j=0;j<5;j++) {
+          const p=z+k*1.62+(j-2)*.15
+          this.bead(front,.58,p,.16,.15,.13,0x638842)
+          this.bead(front-side*.06,.71+.06*Math.sin(j*2),p,.084,.09,.087,j%2?cream:roof)
+        }
       }
+      this.box(front,2.54,z,.18,.21,2.53,wood)
       for(let j=0;j<11;j++){
         const shade=j%2?cream:roof
         this.box(front-side*.46,2.12,z+(j-5)*.206,1.2,.085,.21,shade).rotation.z=side*.24
         this.box(front-side*1.03,1.93,z+(j-5)*.206,.09,.17,.21,shade)
       }
-      if(i!==2)for(let j=0;j<16;j++){
-        const a=j*Math.PI/8
-        this.box(front,3.23+.37*Math.cos(a),z+.37*Math.sin(a),.15,.1,.17,wood).rotation.x=-a
-        this.box(front+side*.06,3.23,z,.08,.69,.11,0xffbe58).rotation.x=a
-      }
+      if(i===2)this.box(front,2.96,z,.18,1.14,.18,wood)
       this.sign(name,front-side*.15,2.61,z,-side)
       this.box(a,.42,z,1.28,.84,1.64,wood)
       this.box(a,.88,z,1.34,.12,1.7,cream)
-      if(i<2) for(let j=-1;j<=1;j++) this.box(a,.955,z+j*.51,1.16,.05,.45,i?paints[j+1]!:0x72d7eb)
+      if(i===0){
+        this.box(a,.99,z,1.23,.17,1.57,wood)
+        this.box(a,1.08,z,1.1,.04,1.42,0x61cfe3)
+        for(let j=0;j<14;j++)this.bead(a+.35*Math.sin(j*3),1.13+.05*Math.sin(j),z+.55*Math.cos(j*2),.11,.1,.11,j%3?0xfffaf0:0xc6f7ff)
+      }
+      if(i===1)for(let j=-1;j<=1;j++){
+        const p=z+j*.52, dye=paints[j+1]!
+        this.bead(a,1.05,p,.44,.24,.25,0x9b5131)
+        this.bead(a,1.21,p,.36,.1,.21,dye)
+        this.box(front,1.67,p,.08,.66-j*.15,.36,dye)
+      }
       if(i===2) {
         const hub=new T.Group();hub.position.set(x-side*2.42,3.4,z);this.root.add(hub);this.rotors.push(hub)
         for(let j=0;j<4;j++) {
@@ -112,10 +112,26 @@ export class Pasture {
           blade.scale.set(.12,.27,.86);blade.rotation.x=j*Math.PI/2;blade.position.set(0,-Math.sin(blade.rotation.x)*.56,Math.cos(blade.rotation.x)*.56);hub.add(blade)
         }
       }
-      if(i>=2) for(let j=0;j<9;j++) this.box(a,1.09,z-.68+j*.17,.88,.32,.15,paints[j%3]!)
+      if(i===2)for(let j=-1;j<=1;j++){
+        const h=.38+.09*j
+        for(const y of [.98,1+h])this.box(a,y,z+j*.49,.46,.065,.45,wood)
+        this.bead(a,.99+h/2,z+j*.49,.21,h*.63,.21,paints[j+1]!)
+      }
+      if(i===3){
+        for(const k of [-1,1])this.box(a,1.36,z+k*.69,.11,.94,.11,wood)
+        this.box(a,1.77,z,.13,.13,1.56,wood)
+        for(let j=-5;j<=5;j++){
+          const p=z+j*.116, c=[roof,cream,0xe37a7e,0x65c5b1][(j+5)%4]!
+          this.box(a,1.34,p,.045,.73,.116,c)
+          this.box(a-side*.35,.98,p,.71,.04,.116,c)
+          this.box(a-side*.7,.74,p,.04,.49,.116,c)
+          this.box(a-side*.7,.46,p,.03,.11,.045,cream)
+        }
+      }
     })
+    void buildAteliers(this.root,sites,()=>this.disposed).catch(e=>console.error('工坊载入失败',e))
     this.box(-3.3,.45,39,2,.9,1,wood);block(-3.3,39,2,1,1)
-    this.box(-3.3,1.02,39,2.18,.24,1.14,cream);this.sign('围巾收货台',-3.3,1.55,39,0)
+    this.box(-3.3,1.02,39,2.18,.24,1.14,cream);this.sign('织品收货台',-3.3,1.55,39,0)
     for(const [geo,items] of this.parts) {
       const group=new T.InstancedMesh(geo,this.timber,items.length)
       items.forEach((m,i)=>{m.updateMatrix();group.setMatrixAt(i,m.matrix);group.setColorAt(i,m.userData.tint)})
@@ -130,10 +146,15 @@ export class Pasture {
     this.shade.map=new T.CanvasTexture(canvas)
     this.lambs=names.map((_,i)=>this.lamb(i))
   }
-  private box(x:number,y:number,z:number,w:number,h:number,d:number,c:number){
-    const m=new T.Mesh(this.cube,this.timber);m.position.set(x,y,z);m.scale.set(w,h,d);m.userData.tint=new T.Color(c)
-    if(!this.parts.has(this.cube)) this.parts.set(this.cube,[])
-    this.parts.get(this.cube)!.push(m);return m
+  private disposed=false
+  dispose(){this.disposed=true}
+  private bead(x:number,y:number,z:number,w:number,h:number,d:number,c:number){
+    return this.box(x,y,z,w,h,d,c,this.ball)
+  }
+  private box(x:number,y:number,z:number,w:number,h:number,d:number,c:number,geo:T.BufferGeometry=this.cube){
+    const m=new T.Mesh(geo,this.timber);m.position.set(x,y,z);m.scale.set(w,h,d);m.userData.tint=new T.Color(c)
+    if(!this.parts.has(geo)) this.parts.set(geo,[])
+    this.parts.get(geo)!.push(m);return m
   }
   private sign(text:string,x:number,y:number,z:number,dir:number){
     const canvas=document.createElement('canvas');canvas.width=512;canvas.height=112

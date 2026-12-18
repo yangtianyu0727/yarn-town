@@ -88,6 +88,8 @@ export interface BuiltRoom {
   readonly furni: Map<FurniSlot, FurniId>
   /** 家具的碰撞盒（世界坐标，按位）。地毯不挡路，不出盒 */
   readonly furniBoxes: Map<FurniSlot, AABB>
+  arrange(layout:import('../neighborhood').Layout):void
+  piece(id:FurniId):THREE.Group
   /** 现在摆着的书架是哪一款（没摆书架就是 null） */
   readonly shelfStyleNow: () => ShelfStyle | null
   /** 现在摆着的桌子是哪一款（没摆桌子就是 null） */
@@ -401,6 +403,7 @@ export function buildRoom(
   const d = ROOM.d
 
   const wallMat = new THREE.MeshStandardMaterial({ color: style.wall, roughness: 0.96 })
+  wallMat.name = 'resident-wall'
   const dadoMat = new THREE.MeshStandardMaterial({ color: style.dado, roughness: 0.82 })
   const ceilMat = new THREE.MeshStandardMaterial({ color: 0xf8efdc, roughness: 0.97 })
   const beamMat = new THREE.MeshStandardMaterial({ color: 0x8a6244, roughness: 0.86 })
@@ -603,7 +606,7 @@ export function buildRoom(
   // 进屋落点：门内 1.9m，接近房间正中。原来站在门内 1.1m（刚跨进门），
   // 第三人称的固定机位挂着门墙看进去，角色正好在镜头脚下 —— 挪到中间才有构图
   const inLocal = toWorld(0, d / 2 - 1.9)
-  const outLocal = toWorld(0, d / 2 + 1.8)
+  const outLocal = toWorld(0, d / 2 + (def.id === 'h6' ? .95 : 1.8))
 
   const furni = new Map<FurniSlot, FurniId>()
   const furniBoxes = new Map<FurniSlot, AABB>()
@@ -625,7 +628,7 @@ export function buildRoom(
     if (!holder) return
     for (const child of [...holder.children]) {
       holder.remove(child)
-      disposeTree(child)
+      if (!child.userData.sharedModel) disposeTree(child)
     }
     furniBoxes.delete(slot)
     furni.delete(slot)
@@ -698,6 +701,41 @@ export function buildRoom(
     })
   }
 
+  const loose = new THREE.Group()
+  loose.name='placed-items'
+  group.add(loose)
+  let placed:AABB[]=[]
+  function piece(id:FurniId){
+    const shelf=deps.shelfLib(), table=deps.tableLib()
+    const model=id==='shelf' && shelf ? instantiateShelf(shelf,deps.shelfStyle())?.group :
+      id==='table' && table ? instantiateTable(table,deps.tableStyle())?.group : null
+    const obj=model ?? createFurni(id,palette)
+    if (model) obj.userData.sharedModel = true
+    const center=new THREE.Box3().setFromObject(obj,true).getCenter(new THREE.Vector3())
+    obj.position.x-=center.x;obj.position.z-=center.z
+    const pivot=new THREE.Group();pivot.add(obj);pivot.name=id
+    pivot.userData.sharedModel = obj.userData.sharedModel
+    return pivot
+  }
+  function arrange(layout:import('../neighborhood').Layout){
+    holders.forEach(h=>h.visible=false)
+    for (const child of [...loose.children]) {
+      loose.remove(child)
+      if (!child.userData.sharedModel) disposeTree(child)
+    }
+    placed=[]
+    for(const [key,pos] of Object.entries(layout)){
+      const id=key as FurniId
+      if(!FURNI[id])continue
+      const obj=piece(id)
+      obj.position.set(pos.x,floorY,pos.z);obj.rotation.y=pos.turn*Math.PI/2
+      loose.add(obj)
+      if(FURNI[id].slot==='floor')continue
+      obj.updateWorldMatrix(true,true)
+      const {min,max}=new THREE.Box3().setFromObject(obj,true)
+      placed.push({minX:min.x,maxX:max.x,minZ:min.z,maxZ:max.z})
+    }
+  }
   const refreshShelf = (): void => {
     if (furni.get('wall') === 'shelf') placeFurni('wall', 'shelf')
   }
@@ -722,6 +760,7 @@ export function buildRoom(
     placeFurni,
     refreshShelf,
     refreshTable,
-    allBoxes: () => [...boxes, ...furniBoxes.values()],
+    piece, arrange,
+    allBoxes: () => [...boxes, ...(holders.get('main')!.visible ? furniBoxes.values() : placed)],
   }
 }

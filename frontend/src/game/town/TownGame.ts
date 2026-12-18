@@ -23,6 +23,9 @@ import { setFlowerAnisotropy } from './flowers'
 import { setMaxAnisotropy } from './houses'
 import { setLampAnisotropy } from './lamps'
 import { setShelfAnisotropy } from './shelves'
+import { precipitation } from './precipitation'
+import { sleepPose, bedside } from './sleep'
+import { loadBedFrames } from './bedframes'
 import { setTableAnisotropy } from './tables'
 import { Player, type AABB } from './player'
 import { Avatar } from './avatar'
@@ -31,6 +34,7 @@ import { ColorGrade } from './post'
 import { ROOM, type BuiltRoom } from './rooms'
 import { EMPTY_CURB_RADIUS, TownWorld } from './world'
 import {
+  DISTRICT,
   GATE,
   PLOT_BY_ID,
   SLOT_ORDER,
@@ -190,6 +194,7 @@ function easeOutBack(t: number): number {
  * 整个小镇的运行时。一个页面只 new 一个，dispose 之后不能再复用
  * （内部所有异步回调都靠 `disposed` 旗子自检，重建要 new 一个新的）。
  */
+import { furnishNeighbors } from './residents'
 export class TownGame {
   private readonly renderer: THREE.WebGLRenderer
   /**
@@ -205,7 +210,7 @@ export class TownGame {
    * 玩家角色。第一人称时整只藏起来（相机就在它脑袋里），
    * 第三人称和俯瞰时站在地上 —— 俯瞰能看到一个小人在院子里，画面更有生气。
    */
-  private readonly avatar = new Avatar()
+  private readonly avatar: Avatar
   /** 地面视角：第三人称还是第一人称。玩家按 V 切，退出俯瞰时回到这里 */
   private view: 'tps' | 'fps' = 'tps'
   /** 室内固定机位的世界坐标：进屋时算一次（房间本身不会动） */
@@ -310,18 +315,68 @@ export class TownGame {
   private readonly moonColor = new THREE.Color(0xaccaff)
   private readonly nightFog = new THREE.Color(0x435484)
 
-  setNight(enabled: boolean): void {
-    this.nightTarget = enabled ? 1 : 0
+  private readonly showers: ReturnType<typeof precipitation>
+  private rest?: { pose: ReturnType<typeof sleepPose>, elapsed: number, wake: () => void }
+
+  setDaylight(minute:number, weather:number) {
+    this.nightTarget = THREE.MathUtils.smoothstep(minute, 18*60, 19*60)
+    this.world.weather.value = weather
+  }
+
+  get sleepTarget() {
+    if (!this.inside || this.roomPending || this.transition || this.paused) return
+    return bedside(this.inside, this.player.position)
+  }
+
+  sleep(wake:()=>void) {
+    const target=this.sleepTarget
+    if (!target || !this.inside || this.rest) return false
+    this.keys.clear()
+    this.player.stop()
+    this.paused=true
+    this.rest={pose:sleepPose(this.inside,target),elapsed:0,wake}
+    this.shadowDirty=true
+    return true
+  }
+
+  private updateSleep(dt:number) {
+    const rest=this.rest!
+    const {pose}=rest
+    rest.elapsed+=dt
+    const t=THREE.MathUtils.smoothstep(rest.elapsed,0,.85)
+    const a=this.avatar
+    a.setHidden(false)
+    a.setFade(1)
+    a.group.position.copy(this.player.position)
+    a.group.rotation.set(0,this.player.facing,0)
+    a.update(dt,0)
+    a.hideSleepShadow()
+    a.group.position.lerp(pose.feet,t)
+    a.group.position.y+=.29*Math.sin(Math.PI*t)+.009*t*Math.sin(4*rest.elapsed)
+    a.group.quaternion.slerp(pose.rotation,t)
+    this.camera.position.lerp(pose.camera,t)
+    this.camera.quaternion.slerp(pose.view,t)
+    if(rest.elapsed>=3.6){
+      a.group.rotation.set(0,this.player.facing,0)
+      a.group.position.copy(this.player.position)
+      pose.dispose()
+      this.rest=undefined
+      this.paused=false
+      this.shadowDirty=true
+      this.writeRoomCamera()
+      this.updateAvatar(0)
+      rest.wake()
+    }
   }
 
   private updateSky(dt: number): void {
     const mix = this.world.nightMix
-    const target = this.inside ? 0 : this.nightTarget
-    if (mix.value === target) return
-    const n = mix.value = this.inside ? 0 : THREE.MathUtils.clamp(target ? mix.value + dt : mix.value - dt, 0, 1)
-    this.world.sunDisc.material.opacity = 1 - n
-    this.sun.color.setHex(0xfff2da).lerp(this.moonColor, n)
-    this.sun.intensity = 2.05 - n * 1.62
+    const target = this.inside ? .36*this.nightTarget : this.nightTarget
+    const n = mix.value += THREE.MathUtils.clamp(target-mix.value,-dt,dt)
+    const weather=this.inside ? 0 : this.world.weather.value
+    this.world.sunDisc.material.opacity = weather ? 0 : 1-n
+    this.sun.color.setHex(weather ? 0xdce9ff : 0xfff2da).lerp(this.moonColor, n)
+    this.sun.intensity = (2.05 - n * 1.62) * ([1,.6,.74,.42][weather] ?? 1)
     this.hemi.color.setHex(0xe7f4ff).lerp(this.moonColor, n)
     this.hemi.groundColor.setHex(0x93a86a).lerp(this.nightFog, n)
     this.hemi.intensity = this.inside ? HEMI_IN : HEMI_OUT - .82 * n
@@ -346,7 +401,9 @@ export class TownGame {
     private readonly host: HTMLElement,
     private readonly getState: () => TownState,
     private readonly cb: TownCallbacks = {},
+    look?: import('./characters').Look,
   ) {
+    this.avatar = new Avatar(look)
     // high-performance：双显卡笔记本上明确要独显（默认可能落在核显上，
     // 这个镇子有 1000 个 mesh，核显跑起来会明显掉帧）。
     // stencil: false：全项目没有一处用模板缓冲，省掉它也就省掉一层带宽。
@@ -399,8 +456,10 @@ export class TownGame {
 
     this.setupLights()
     this.world = new TownWorld(this.scene)
+    this.showers=precipitation(this.world.weather,this.world.nightMix)
+    this.scene.add(this.showers.points)
     // 外壳靠这个承诺撤首屏遮罩：门、房、花坛都到位才算「能看」
-    this.worldReady = this.world.coreReady
+    this.worldReady = Promise.all([this.world.coreReady, this.avatar.ready, loadBedFrames(aniso)]).then(() => {})
     // 碰撞盒按来源分五批加：纺车是死的、房子要等异步、门和围栏分开放，
     // 每批单独一个函数，出问题好定位是哪一类挡错了
     this.addEmptyObstacles()
@@ -503,6 +562,9 @@ export class TownGame {
     document.addEventListener('pointerlockerror', this.onLockError)
     document.addEventListener('mousemove', this.onMouseMove)
     const el = this.renderer.domElement
+    el.style.touchAction='none'
+    el.addEventListener('pointermove',this.onRoomMove)
+    el.addEventListener('lostpointercapture',this.onPointerLeave)
     el.addEventListener('pointerdown', this.onPointerDown)
     el.addEventListener('pointerleave', this.onPointerLeave)
     window.addEventListener('pointerup', this.onPointerUp)
@@ -514,6 +576,7 @@ export class TownGame {
    * 不这么做的话 keyup 会丢在画布外，人一直往墙里走。
    */
   private onPointerLeave = (): void => {
+    this.roomPointer=null
     this.dragging = false
     this.player.stop()
   }
@@ -578,6 +641,9 @@ export class TownGame {
    * 所以拿到结果再补，加载失败就一栋也不加（宁可穿模也别拿错尺寸挡住路）。
    */
   private addHouseObstacles(): void {
+    for (const {x,z,hx,hz} of DISTRICT) {
+      this.obstacles.push({minX:x-hx,maxX:x+hx,minZ:z-hz,maxZ:z+hz})
+    }
     void this.world.housesReady.then((list) => {
       if (this.disposed) return
       for (const h of list) {
@@ -652,14 +718,14 @@ export class TownGame {
    * 南面按门洞宽度断开，玩家只能从门口进。
    */
   private addFenceObstacles(): void {
-    const hx = TOWN.halfX
+    const hx = TOWN.outerX
     const hz = TOWN.halfZ
-    const t = 0.32
+    const t = 0.1
     const gate = GATE.halfWidth + 0.5
     this.obstacles.push(
-      { minX: -hx - t, maxX: hx + t, minZ: -hz - t, maxZ: -hz + t, h: 1.15 },
-      { minX: -hx - t, maxX: -hx + t, minZ: -hz - t, maxZ: hz + t, h: 1.15 },
-      { minX: hx - t, maxX: hx + t, minZ: -hz - t, maxZ: hz + t, h: 1.15 },
+      { minX: -hx - t, maxX: hx + t, minZ: TOWN.north - t, maxZ: TOWN.north + t, h: 1.15 },
+      { minX: -hx - t, maxX: -hx + t, minZ: TOWN.north - t, maxZ: hz + t, h: 1.15 },
+      { minX: hx - t, maxX: hx + t, minZ: TOWN.north - t, maxZ: hz + t, h: 1.15 },
       { minX: -hx - t, maxX: -gate, minZ: hz - t, maxZ: hz + t, h: 1.15 },
       { minX: gate, maxX: hx + t, minZ: hz - t, maxZ: hz + t, h: 1.15 },
     )
@@ -702,8 +768,26 @@ export class TownGame {
    * 因为全是常量，进屋时算一次四元数就够了，每帧零计算。
    */
   private writeRoomCamera(): void {
+    const room=this.inside!
+    const p=this.player
+    if(this.mode==='fps'){
+      p.writeFirstPersonCamera(this.camera)
+      return
+    }
+    // 沿玩家背后的射线计算到四面墙的距离，避免镜头越过墙面。
+    const local=room.group.worldToLocal(this.roomLook.copy(p.position))
+    const angle=p.yaw-room.group.rotation.y
+    const dx=Math.sin(angle), dz=Math.cos(angle)
+    const limit=(pos:number,dir:number,half:number)=>Math.abs(dir)<1e-6 ? Infinity : (half-.2-Math.sign(dir)*pos)/Math.abs(dir)
+    const distance=Math.max(.05,Math.min(2.55*Math.cos(p.pitch),limit(local.x,dx,ROOM.w/2),limit(local.z,dz,ROOM.d/2)))
+    this.roomLook.copy(p.position).setY(.78)
+    this.roomCamPos.set(p.position.x+Math.sin(p.yaw)*distance,
+      Math.min(ROOM.h-.24,.78-2.55*Math.sin(p.pitch)),p.position.z+Math.cos(p.yaw)*distance)
+    this.roomMat.lookAt(this.roomCamPos,this.roomLook,UP_Y)
     this.camera.position.copy(this.roomCamPos)
+    this.roomQuat.setFromRotationMatrix(this.roomMat)
     this.camera.quaternion.copy(this.roomQuat)
+    if(!this.rest)this.avatar.setFade(THREE.MathUtils.smoothstep(this.roomCamPos.distanceTo(this.roomLook),.53,1.15))
   }
 
   /**
@@ -843,13 +927,7 @@ export class TownGame {
     const room = this.world.rooms.get(houseId)
     if (!room) return
 
-    // 门锁着就只回调一句提示，什么都不做 ——
-    // 连黑场都不该闪，闪一下再退回来会让人以为「进去了又被赶出来」
-    const need = this.doorNeed?.(houseId) ?? 0
-    if (need > 0) {
-      this.cb.onDoorLocked?.(houseId, room.def.name, need)
-      return
-    }
+    // 通关进度仅限制家具布置，参观随时开放。
 
     this.player.stop()
     this.cb.onRoomFade?.(true)
@@ -857,6 +935,7 @@ export class TownGame {
     // 早一点做切换，玩家会看见屋壳瞬间消失
     this.roomUntil = performance.now() + 200
     this.roomPending = () => {
+      this.world.root.visible = false
       room.shell.visible = false
       room.group.visible = true
       this.inside = room
@@ -866,7 +945,9 @@ export class TownGame {
       this.player.yaw = room.inside.yaw
       this.player.facing = room.inside.yaw
       // 屋里走的是固定机位，pitch 这时没用；留着给出门回街上用
-      this.player.pitch = -0.1
+      this.player.pitch = this.mode==='fps' ? -.1 : -.55
+      this.dragging=false
+      if(document.pointerLockElement)document.exitPointerLock()
       this.player.resetCameraDist()
       this.avatar.setFade(1)
       // 固定机位的世界坐标与朝向：房间本地坐标换算过来。
@@ -887,7 +968,7 @@ export class TownGame {
   }
 
   /** 出门：反过来做一遍，落在门口石阶外 1.3m，面朝街道 */
-  exitRoom(): void {
+  exitRoom(destination?: string): void {
     if (!this.inside || this.roomPending) return
     const room = this.inside
     this.player.stop()
@@ -896,8 +977,10 @@ export class TownGame {
     this.roomUntil = performance.now() + 200
     this.roomPending = () => {
       room.group.visible = false
+      this.world.root.visible = true
       room.shell.visible = true
       this.inside = null
+      this.roomPointer=null
       this.roomBoxes = []
       this.hemi.intensity = HEMI_OUT
       this.player.position.set(room.outside.x, 0, room.outside.z)
@@ -907,6 +990,7 @@ export class TownGame {
       this.player.pitch = TPS_PITCH
       this.player.resetCameraDist()
       this.avatar.setFade(1)
+      if (destination) this.travelTo(destination)
       this.cb.onRoomChange?.(null)
       this.cb.onRoomFade?.(false)
       this.shadowDirty = true
@@ -917,6 +1001,31 @@ export class TownGame {
   /** 现在是否在屋里（外壳据此切换 UI：街上才显示建造入口） */
   isInside(): boolean {
     return this.inside !== null
+  }
+
+  personalize(life:import('../neighborhood').Life){
+    furnishNeighbors(this.world.root,this.world.rooms,life)
+    this.shadowDirty=true
+  }
+
+  canTravel(id: string): boolean {
+    return !this.disposed && !this.inside && !this.transition && !this.roomPending &&
+      this.mode !== 'god' && (id === 'meadow' || this.world.rooms.has(id))
+  }
+
+  travelTo(id: string): boolean {
+    if (this.paused || !this.canTravel(id)) return false
+    const { outside, def } = id==='meadow' ? {outside:{x:0,z:25},def:{rotY:0}} : this.world.rooms.get(id)!
+    this.keys.clear()
+    this.player.stop()
+    this.player.position.set(outside.x, 0, outside.z)
+    this.player.yaw = this.player.facing = def.rotY
+    this.player.pitch = TPS_PITCH
+    this.player.resetCameraDist()
+    this.farm.update(0, this.player.position, this.player.facing)
+    this.detectDoor()
+    this.shadowDirty = true
+    return true
   }
 
   /** 当前站在哪扇门口（没在门口就是 null） */
@@ -1072,6 +1181,18 @@ export class TownGame {
   }
 
   /** 家具一动，屋里的碰撞盒跟着重算（不然新买的书架能穿过去） */
+  get currentRoom(){return this.inside}
+  get furnitureReady(){return Promise.all([this.world.shelvesReady,this.world.tablesReady])}
+  applyLayout(id:string, layout:import('../neighborhood').Layout){
+    const room=this.world.rooms.get(id)
+    if(!room)return
+    room.arrange(layout)
+    if(this.inside===room){
+      this.player.position.set(room.inside.x,ROOM.floorY,room.inside.z)
+      this.refreshRoomBoxes()
+    }
+    this.shadowDirty=true
+  }
   private refreshRoomBoxes(): void {
     if (this.inside) this.roomBoxes = this.inside.allBoxes()
   }
@@ -1136,8 +1257,11 @@ export class TownGame {
       }
       return
     }
-    if (this.inside) return
     const locked = Boolean(document.pointerLockElement)
+    if (this.inside) {
+      if (locked) this.turnRoom(e.movementX,e.movementY)
+      return
+    }
     if (locked || this.dragging) {
       // 两套视角的俯仰范围不同：第三人称不能抬到头顶也不能压成地图
       const tps = this.mode === 'tps'
@@ -1161,7 +1285,28 @@ export class TownGame {
    * 所以两种都兼容 —— 返回 Promise 时要 catch，否则用户在 iframe 里
    * 点一下会在控制台留一个未捕获的 rejection。
    */
+  private turnRoom(dx:number,dy:number){
+    if(this.mode==='fps')this.player.applyLook(dx*4,dy*4,-1.35,1.25)
+    else this.player.applyLook(dx*4,dy*3,-.72,.06)
+  }
+
+  private roomPointer:number | null=null
+  private onRoomMove=(e:PointerEvent)=>{
+    if(this.roomPointer!==e.pointerId || !this.inside || document.pointerLockElement)return
+    if(!this.paused)this.turnRoom(e.clientX-this.downAt.x,e.clientY-this.downAt.y)
+    this.downAt.x=e.clientX
+    this.downAt.y=e.clientY
+  }
+
   private onPointerDown = (e: PointerEvent): void => {
+    if(this.paused)return
+    if(this.inside){
+      if(e.button!==0 || !e.isPrimary || document.pointerLockElement)return
+      this.roomPointer=e.pointerId
+      this.downAt={x:e.clientX,y:e.clientY}
+      this.renderer.domElement.setPointerCapture(e.pointerId)
+      return
+    }
     this.downAt = { x: e.clientX, y: e.clientY }
     this.dragMoved = 0
     this.dragging = true
@@ -1258,7 +1403,9 @@ export class TownGame {
       }
     }
 
-    this.updateAvatar(dt)
+    if(this.rest)this.updateSleep(dt)
+    else this.updateAvatar(dt)
+    this.showers.update(dt,!this.inside)
     this.farm.cameraYaw = this.player.yaw
     if (!this.inside) this.farm.update(dt, this.player.position, this.player.facing)
 
@@ -1494,6 +1641,9 @@ export class TownGame {
   dispose(): void {
     this.disposed = true
     this.roomPending = null
+    this.rest?.pose.dispose()
+    this.showers.dispose()
+    this.farm.dispose()
     this.world.dispose()
     this.post.dispose()
     cancelAnimationFrame(this.raf)
@@ -1505,6 +1655,8 @@ export class TownGame {
     document.removeEventListener('mousemove', this.onMouseMove)
     window.removeEventListener('pointerup', this.onPointerUp)
     window.removeEventListener('blur', this.onPointerLeave)
+    this.renderer.domElement.removeEventListener('pointermove',this.onRoomMove)
+    this.renderer.domElement.removeEventListener('lostpointercapture',this.onPointerLeave)
     this.renderer.domElement.removeEventListener('pointerdown', this.onPointerDown)
     this.renderer.domElement.removeEventListener('pointerleave', this.onPointerLeave)
     // dispose() 只清 three 自己的缓存表，WebGL 上下文还活着 —— 纹理和顶点缓冲

@@ -182,7 +182,7 @@ const title = computed(() => {
  */
 const sub = computed(() => {
   if (swapping.value) {
-    return `换一次 ${swapPrice.value} 颗宝石 · 现在是「${currentName.value}」`
+    return `换一次 ${swapPrice.value} 颗金币 · 现在是「${currentName.value}」`
   }
   return '四款一样价，挑顺眼的就行'
 })
@@ -243,7 +243,7 @@ const footHint = computed(() =>
     <!-- 脚注：这次统一收多少钱 + 一句操作说明。
          换款时特意写「点现在这款不花钱」，因为总有人担心点一下就被扣 5 块 -->
     <div class="foot">
-      <span class="cost"><span class="gem" />{{ price }} 宝石</span>
+      <span class="cost"><span class="gem" />{{ price }} 金币</span>
       <span class="sep">·</span>
       <span>{{
         swapping ? '点别的款就是换 · 点现在这款不花钱' : footHint
@@ -315,7 +315,7 @@ const footHint = computed(() =>
   color: #6b5334;
   font-variant-numeric: tabular-nums;
 }
-/* 菱形宝石：旋转 45° 的小方块，跟 HUD 里那一颗同款但小一号 */
+/* 菱形金币：旋转 45° 的小方块，跟 HUD 里那一颗同款但小一号 */
 .gem {
   width: 10px;
   height: 10px;
@@ -446,7 +446,7 @@ const footHint = computed(() =>
   font-size: 11px;
   color: #9c8663;
 }
-/* 价格：跟标题同一档的琥珀色，前面配 10px 的菱形宝石 */
+/* 价格：跟标题同一档的琥珀色，前面配 10px 的菱形金币 */
 .cost {
   display: flex;
   align-items: center;

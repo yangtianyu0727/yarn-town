@@ -255,8 +255,9 @@ export class Player {
     // 先在暂存向量上算新位置，全部处理完再一次性写回 —— 中途失败不会污染 position
     const next = this.next.copy(this.position).addScaledVector(this.velocity, dt)
     // 世界边界：北东西三面就是院墙，南面留一段院外的土路可以站人
-    next.x = Math.max(-TOWN.halfX, Math.min(TOWN.halfX, next.x))
-    next.z = Math.max(-TOWN.halfZ, Math.min(GATE.outsideZ, next.z))
+    next.z = Math.max(TOWN.north, Math.min(GATE.outsideZ, next.z))
+    const limit = next.z > TOWN.halfZ + 0.5 ? TOWN.halfX : TOWN.outerX
+    next.x = Math.max(-limit, Math.min(limit, next.x))
     // 顺序不能反：先夹边界再推盒子。反过来贴着围墙的盒子会把人推出墙外，
     // 下一帧又被边界夹回来，来回抽搐
     // 两个障碍相邻时，后一个可能把人挤回前一个。只在接触时复查。

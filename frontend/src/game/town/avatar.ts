@@ -43,6 +43,8 @@
  * 治愈风的斜俯视角下，几乎看不出它是假的，代价是零。
  */
 import * as THREE from 'three'
+import { characterModel } from './characters'
+import { characterGait } from './characterGait'
 import urlGirl from '@/assets/avatar/girl.glb?url'
 import { makeLoader, readGltf } from './glb-kit'
 import { RUN_SPEED, WALK_SPEED } from './player'
@@ -268,7 +270,9 @@ export class Avatar {
   private readonly tScale = new THREE.Vector3()
   private readonly tPuffPos = new THREE.Vector3()
 
-  constructor() {
+  private gait?: ReturnType<typeof characterGait>
+
+  constructor(look?: import('./characters').Look) {
     this.group.name = 'avatar'
     this.group.add(this.body)
     this.fx.name = 'avatar-fx'
@@ -317,15 +321,21 @@ export class Avatar {
     }
     this.fx.add(this.puffs)
 
-    this.ready = this.build().catch((err) => {
+    this.ready = this.build(look).catch((err) => {
       // 角色是装饰性的：读失败就退回「只有一团影子」，不该让整局游戏挂掉
       console.warn('[avatar] 模型装载失败', err)
     })
   }
 
-  private async build(): Promise<void> {
-    const gltf = await readGltf(makeLoader(), urlGirl)
-    const root = gltf.scene
+  private async build(look?: import('./characters').Look): Promise<void> {
+    const root = look ? await characterModel(look).catch(err => {
+      console.warn('人物加载失败，使用原角色', err)
+      return null
+    }) : null
+    this.attach(root ?? (await readGltf(makeLoader(), urlGirl)).scene)
+  }
+
+  private attach(root: THREE.Group) {
     root.traverse((o) => {
       if (o instanceof THREE.Mesh) {
         // 角色不进阴影通道（见文件头），视锥也别剔 —— 蒙皮包围盒不随骨骼更新，
@@ -355,7 +365,10 @@ export class Avatar {
     })
     this.body.add(root)
     this.model = root
-    this.measureLegs()
+    if (this.bones.has('ThighL')) {
+      this.gait = characterGait(root)
+      this.stepReach = this.gait.reach
+    } else if (this.bones.size) this.measureLegs()
   }
 
   /**
@@ -595,7 +608,7 @@ export class Avatar {
     /* 步频上限兜底：速度再高就靠缩短支撑相（腾空变长）来消化，
        而不是让腿越摆越快、最后靠拖脚凑数 */
     const dutyCap = speed > 0.05 ? (MAX_CADENCE * this.stepReach) / speed : 1
-    const duty = Math.max(0.08, Math.min(dutyBase, dutyCap))
+    const duty = Math.max(0.08, Math.min(this.gait ? .5 : dutyBase, dutyBase, dutyCap))
     const stride = this.stepReach / duty
     const lift = LIFT_WALK + (LIFT_RUN - LIFT_WALK) * run
 
@@ -611,6 +624,7 @@ export class Avatar {
         leg.prevP = (this.stepPhase * .5 + (leg.side < 0 ? 0 : .5)) % 1
       }
     }
+    const lastStep = Math.floor(this.stepPhase)
     this.stepPhase += (speed * dt) / stride
     const pL = (this.stepPhase * 0.5) % 1
     const pR = (pL + 0.5) % 1
@@ -626,6 +640,16 @@ export class Avatar {
        所以用 cos(4π·pL) —— 一个步周期起伏两次。
        整体再压 CROUCH：站着时腿是伸直的，不蹲一点脚就没法前后挪（见文件头） */
     const cycle = pL * Math.PI * 2
+    if (this.gait) {
+      this.gait.pose(pL, duty, w, run, Math.sin(this.time * 1.9))
+      this.body.position.x = -Math.sin(cycle) * .009 * w
+      if (lastStep !== Math.floor(this.stepPhase) && w > .55) {
+        const ankle = this.bones.get(pL < .5 ? 'FootL' : 'FootR')!
+        this.footPlant(ankle.getWorldPosition(this.tPuffPos))
+      }
+      this.updateEffects(dt)
+      return
+    }
     const compression = .5 + .5 * Math.cos(2 * cycle - .32)
     const bob = -CROUCH + (BOB + .012 * run) * (1 - compression)
     const breath = Math.sin(this.time * 0.9)
@@ -676,6 +700,10 @@ export class Avatar {
       }
     }
 
+    this.updateEffects(dt)
+  }
+
+  private updateEffects(dt: number): void {
     this.updatePuffs(dt)
 
     // 影子贴着脚底：group.y 已经是地面标高（室内地板会抬 5cm），
@@ -935,6 +963,8 @@ export class Avatar {
    * 两者取与才是最终可见性 —— 合成一个变量的话，第一人称下走过墙边
    * 会把角色又淡出来。
    */
+  hideSleepShadow() { this.shadow.visible = false }
+
   setHidden(on: boolean): void {
     if (this.hidden === on) return
     this.hidden = on
