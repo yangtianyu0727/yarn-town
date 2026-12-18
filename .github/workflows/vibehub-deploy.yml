@@ -22,7 +22,7 @@ jobs:
       # Agent: replace this block after detecting the repository's package manager and build script.
       - name: Build static site
         run: |
-          npm ci --prefix game2 && npm --prefix game2 run build
+          npm ci --prefix frontend && npm --prefix frontend run build
 
       - name: Install verified VibeHub CLI
         if: github.event_name == 'push'
@@ -61,5 +61,5 @@ jobs:
         run: |
           "$HOME/.local/bin/vibehub" update \
             --slug yarn-town \
-            --dir game2/dist \
+            --dir frontend/dist \
             --note-file "$RUNNER_TEMP/vibehub-release-note.txt"

@@ -1,5 +1,12 @@
 {
-  "dependencies": {
-    "three": "^0.186.1"
+  "name": "yarn-town",
+  "private": true,
+  "scripts": {
+    "setup": "npm ci --prefix frontend",
+    "dev": "npm --prefix frontend run dev",
+    "build": "npm --prefix frontend run build",
+    "build:single": "npm --prefix frontend run build:single",
+    "preview": "npm --prefix frontend run preview",
+    "type-check": "npm --prefix frontend run type-check"
   }
 }
