@@ -8,21 +8,27 @@ const msg=ref("")
 let solo=fresh()
 try {
   const s=JSON.parse(localStorage.getItem(key)??'null')
-  if(Array.isArray(s?.steps) && Array.isArray(s.dyes) && s.steps.length>=4 && s.steps.length<=8 && s.dyes.length===s.steps.length && s.steps.every((v:number)=>Number.isSafeInteger(v)&&v>=0) && s.dyes.every((v:number)=>[0,1,2].includes(v))) solo=s
+  if(Array.isArray(s?.steps) && Array.isArray(s.dyes) && s.steps.length>=4 && s.steps.length<=8 && s.dyes.length===s.steps.length && s.steps.every((v:number)=>Number.isSafeInteger(v)&&v>=0) && s.dyes.every((v:number)=>Number.isInteger(v)&&v>=0&&v<dyes.length)) solo=s
 } catch {msg.value='无法读取本机牧场存档'}
 solo.next??=Date.now()+15000+Math.random()*20000
-const emit=defineEmits<{craft:[on:boolean];weave:[]}>()
+const emit=defineEmits<{craft:[on:boolean]; weave:[finish:()=>void]}>()
 const crafting=ref(false)
-let pending=-1
+import { useGame } from '@/stores/useGame'
+const store=useGame()
 function cancelCraft(){crafting.value=false;emit('craft',false)}
-function finishCraft(color:number){cancelCraft();dye.value=color;commitStep()}
-function cancelWeave(){pending=-1}
-function finishWeave(){if(pending===step.value && s.value===7){pending=-1;commitStep()}}
-defineExpose({finishWeave,cancelWeave})
+function finishCraft(color:number){
+  cancelCraft();dye.value=color
+  if(s.value===5 && store.order && color!==store.order.target){
+    msg.value=`染色不符 · 0 金币，按 E 重染为${dyes[store.order.target]}`
+    return
+  }
+  commitStep()
+}
+const product=computed(()=>store.order?.item.name ?? '委托织品')
 const data=shallowRef(f.progress=solo), index=ref(0), taps=ref(0), dye=ref(0), distance=ref(0), outside=ref(false),arrow=ref('')
-const actions=['抓住羊羔','送进羊圈','喂青草','剪羊毛','搓洗羊毛','浸染羊毛','转动纺轮','缠毛线闯关织围巾','交付围巾']
-const sites=['草甸','沿主路穿过工坊，进入松林羊圈','松林羊圈','松林羊圈',...shops,'围巾收货台']
-const materials=['野生','已捕获','待喂养','吃饱啦','原毛','净毛','彩色羊毛','毛线球','围巾']
+const actions=['抓住羊羔','送进羊圈','喂青草','剪羊毛','搓洗羊毛','浸染羊毛','转动纺轮','织造','整理旧织品']
+const sites=['草甸','沿主路穿过工坊，进入松林羊圈','松林羊圈','松林羊圈',...shops,'织品收货台']
+const materials=['野生','已捕获','待喂养','吃饱啦','原毛','净毛','彩色羊毛','毛线球','织品']
 const patterns=['e','e','ee','e','efef','e','efef','e','e']
 const step=computed(()=>data.value.steps[index.value]!),s=computed(()=>stage(step.value))
 const pattern=computed(()=>patterns[s.value]!)
@@ -52,8 +58,25 @@ function act(k:string){
   msg.value=''
   if(++taps.value<pattern.value.length)return
   taps.value=0
+  if((s.value===6||s.value===7) && store.order && !store.life.ready && data.value.dyes[index.value]!==store.order.target){
+    const p={...solo,steps:[...solo.steps]}
+    p.steps[index.value]=step.value-(s.value-5)
+    solo=p;apply(p);msg.value=`颜色不符 · 0 金币，请回染坊重染为${dyes[store.order.target]}`
+    try{localStorage.setItem(key,JSON.stringify(p))}catch{msg.value='无法保存，请勿刷新'}
+    return
+  }
   if(s.value===3||s.value===5){crafting.value=true;emit('craft',true);return}
-  if(s.value===7){pending=step.value;emit('weave');return}
+  if(s.value===7){
+    if(!store.order || store.life.ready){
+      msg.value=store.life.ready?'按 J 送出已织好的物品':'先按 J 接一份委托';return
+    }
+    const i=index.value, original=step.value, recipient=store.order.id
+    emit('weave',()=>{
+      if(index.value!==i || step.value!==original || store.order?.id!==recipient)return
+      if(store.weaveOrder(data.value.dyes[i]!))commitStep()
+    })
+    return
+  }
   commitStep()
 }
 function commitStep(){
@@ -61,7 +84,8 @@ function commitStep(){
   const p={...solo,steps:[...solo.steps],dyes:[...solo.dyes]}
   p.steps[i]=step.value+1
   if(s.value===5)p.dyes[i]=dye.value
-  msg.value=s.value===8?'围巾交付成功！可以再次喂养':s.value===7?'围巾织好啦，去收货台交付吧':'已完成 · '+actions[s.value]
+  if(s.value===7) p.steps[i]++ // 成品直接放入委托包，羊羔回到喂养阶段
+  msg.value=s.value===8?'旧织品已整理':s.value===7?`${product.value}已装好，按 J 交付`:'已完成 · '+actions[s.value]
   solo=p;apply(p)
   try{localStorage.setItem(key,JSON.stringify(p))}catch{msg.value='无法保存，请勿刷新'}
 }
@@ -71,7 +95,7 @@ function keyboard(e:KeyboardEvent){
   if(crafting.value){if(k==='escape')cancelCraft();return}
   if(!outside.value)return
   if(k==='q')select((index.value+1)%data.value.steps.length)
-  if(k==='r'&&!taps.value)dye.value=(dye.value+1)%3
+  if(k==='r'&&!taps.value)dye.value=(dye.value+1)%dyes.length
   if(k==='e'||k==='f')act(k)
 }
 locate();window.addEventListener('keydown',keyboard)
@@ -87,7 +111,8 @@ onUnmounted(()=>{clearInterval(timer);window.removeEventListener('keydown',keybo
 <template>
   <FarmCraft v-if="crafting" :shear="s===3" :name="names[index]!" :initial="dye" @done="finishCraft" @cancel="cancelCraft" />
   <aside v-if="active && outside && !crafting" class="farm">
-    <header><b>羊群 {{data.steps.length}}/8</b><span>已交付 {{delivered}} 条</span></header>
+    <header><b>羊群 {{data.steps.length}}/8</b><span>已织造 {{delivered}} 件</span></header>
+    <small v-if="store.order && !store.life.ready">委托指定 · {{dyes[store.order.target]}} {{product}}</small>
     <div v-if="nearby>=0" class="action">
       <p>身边的羊羔 · {{ names[nearby] }}</p>
       <button class="on" @click="act('e')">E 抓住{{ names[nearby] }}</button>
@@ -96,8 +121,8 @@ onUnmounted(()=>{clearInterval(timer);window.removeEventListener('keydown',keybo
       <p><button @click="select((index+1)%data.steps.length)">{{names[index]}} · Q 切换追踪</button> {{s>=6?dyes[data.dyes[index]!] : ''}}{{ materials[s] }}</p>
       <div v-if="!ready">{{arrow}} {{ s===0?(index<4?'东侧草甸':'西侧草甸'):sites[s] }} · {{distance.toFixed(1)}} m</div>
       <small v-if="s===1 && farm.z<41">从四座工坊中间穿过，沿路直走</small>
-      <div v-if="s===5"><button :disabled="!!taps" @click="dye=(dye+1)%3">R 换色 · {{dyes[dye]}}</button></div>
-      <div v-if="ready" class="action">{{actions[s]}} <button v-for="(letter,j) in pattern" :key="j" :class="{on:j===taps}" :disabled="j!==taps" @click="act(letter)">{{j<taps?'✓':letter.toUpperCase()}}</button></div>
+      <div v-if="s===5"><button :disabled="!!taps" @click="dye=(dye+1)%dyes.length">R 换色 · {{dyes[dye]}}</button></div>
+      <div v-if="ready" class="action">{{s===7 ? (store.life.ready ? '按 J 交付' : store.order ? '缠毛线 · '+product : '按 J 接单') : actions[s]}} <button v-for="(letter,j) in pattern" :key="j" :class="{on:j===taps}" :disabled="j!==taps" @click="act(letter)">{{j<taps?'✓':letter.toUpperCase()}}</button></div>
       <small v-else>{{s===0?'靠近任意野生羊羔，按 E 捕捉':'走近后'+actions[s]}}</small>
       <div v-if="s===7||s===8" class="scarf" :style="{backgroundColor:'#'+paints[data.dyes[index]!]!.toString(16),width:(s===8?100:12+14*taps)+'%'}"></div>
     </template>
@@ -105,7 +130,7 @@ onUnmounted(()=>{clearInterval(timer);window.removeEventListener('keydown',keybo
   </aside>
 </template>
 <style scoped>
-.farm{position:absolute;z-index:4;left:16px;bottom:24px;padding:13px 16px;background:#233e39e8;border:2px solid #fff3ca;color:#fff6df;box-shadow:0 5px 18px #19273444;border-radius:19px;font:14px/1.65 system-ui;max-width:calc(100% - 72px)}
+.farm{position:absolute;z-index:4;right:16px;bottom:24px;padding:13px 16px;background:#233e39e8;border:2px solid #fff3ca;color:#fff6df;box-shadow:0 5px 18px #19273444;border-radius:19px;font:14px/1.65 system-ui;max-width:calc(100% - 72px)}
 header{display:flex;align-items:center;gap:8px}b{color:#ffdc92;font-size:16px}button{border:0;border-radius:12px;padding:6px 9px;background:#fff1cc;color:#603c22;font-weight:bold;cursor:pointer}button:disabled{opacity:.46;cursor:default}p{margin:6px 0}.on{background:#ffba59;box-shadow:0 0 0 2px white}.action button{margin:2px;padding:6px}small{display:block;color:#e0eeca}.scarf{height:13px;margin:6px 0;border-radius:3px;background-image:repeating-linear-gradient(90deg,transparent 0 9px,#fff7d6 9px 12px)}
-@media(max-height:480px){.farm{bottom:6px;left:6px;transform-origin:left bottom;transform:scale(.82)}}
+@media(max-height:480px){.farm{bottom:6px;right:6px;max-width:calc(100% - 118px);transform-origin:right bottom;transform:scale(.82)}}
 </style>

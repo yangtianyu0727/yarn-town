@@ -231,7 +231,7 @@ export function mountainValley(root:T.Object3D) {
   for(let i=0;i<forest.count;i++) {
     const a=rand()*PI*2,r=27+rand()*21
     const pos=polar(a,r,-.08)
-    if(Math.abs(pos.x)<16 && pos.z > -31 && pos.z < 43 || Math.hypot(pos.x+30,pos.z-12)<5 || Math.hypot(pos.x-31,pos.z+14)<5) { i--; continue }
+    if((Math.abs(pos.x)<28 && pos.z > -41 && pos.z < 20) || (Math.abs(pos.x)<16 && pos.z >= 20 && pos.z < 43)) { i--; continue }
     const s=.48+noise(pos.x/12,pos.z/12)*.86+rand()*.54
     if(pos.z>32 && Math.abs(pos.x)<25) pos.z+=18*(i%7)/6
     dummy.position.copy(pos); dummy.scale.set(s*.92,s,s*.92); dummy.rotation.y=a*3

@@ -129,6 +129,8 @@ export const PLOT_BY_ID: Record<string, PlotDef> = Object.fromEntries(
  */
 export const TOWN = {
   halfX: 11.6,
+  outerX: 26,
+  north: -39,
   halfZ: 18.0,
   plotSize: 4.4,
 }
@@ -180,8 +182,24 @@ export const HOUSES: HouseDef[] = [
 ]
 
 /** 按 id 反查房子 —— 存档只记「哪栋房、什么款式」，不记坐标 */
+// 房门沿正交方向布置，北街共用一套模型，分户保留中央巷道。
+function home(id:string, name:string, file:HouseDef['file'], x:number, z:number, rotY:number, hx:number, hz:number) {
+  return {id,name,file,x,z,rotY,hx,hz,door:'px' as const,height:5,unlock:0}
+}
+export const DISTRICT = [
+  home('m182','松果小院','c',-18,8,HALF_PI,4.2,4.05),
+  home('m183','云顶阁','e',-18,-5,HALF_PI,4.25,3.4),
+  home('m184','钟铃小楼','a',18,-4,-HALF_PI,4.45,4.35),
+  home('m187','花溪小院','b',18,10,-HALF_PI,4.75,2.95),
+  home('n1','雪松之家','e',-18,-17,HALF_PI,2.6,2.6),
+  home('n2','枫糖之家','a',18,-17,-HALF_PI,2.6,2.6),
+  home('north1','北街面包屋','d',-5.5,-25.6,0,1.65,2.55),
+  home('north2','北街花房','b',2,-24.9,0,1.9,1.95),
+  home('north3','北街书屋','f',-1,-31,0,2.25,2.25),
+  home('north4','北街茶室','c',7.7,-32,0,1.45,1.65),
+]
 export const HOUSE_BY_ID: Record<string, HouseDef> = Object.fromEntries(
-  HOUSES.map((h) => [h.id, h]),
+  [...HOUSES, ...DISTRICT].map((h) => [h.id, h]),
 )
 
 /** 第一栋房的门槛，引导文案里要用（「通关 10 关就能进屋」） */
@@ -225,7 +243,10 @@ export const LANE_WIDTH = 3.0
  * 一个位只能放一件，但**能换** —— 买过的那款记在 owned 里，
  * 换回去不再收钱。否则选错一次就废了，谁都不敢下手。
  */
+export const BED_FRAMES = ['bedWheat','bedRose','bedAcorn','bedLaurel'] as const
+export type BedFrame = typeof BED_FRAMES[number]
 export type FurniId =
+  | BedFrame
   /** 桌子（四款挑一，v2.2 起走 GLB） */
   | 'table'
   /** 程序化的方桌配椅，现在只当桌子的兜底款 */
@@ -256,6 +277,10 @@ export interface FurniDef {
 }
 
 export const FURNI: Record<FurniId, FurniDef> = {
+  bedWheat: { id: 'bedWheat', name: '麦穗抽屉床', price: 64, blurb: '床底小抽屉，收好冬被', slot: 'main', hw: .9, hd: 1 },
+  bedRose: { id: 'bedRose', name: '蔷薇雪橇床', price: 72, blurb: '床尾翘起，像一架小雪橇', slot: 'main', hw: .9, hd: 1 },
+  bedAcorn: { id: 'bedAcorn', name: '橡果拱背床', price: 58, blurb: '圆拱床头，适合靠着读书', slot: 'main', hw: .9, hd: 1 },
+  bedLaurel: { id: 'bedLaurel', name: '月桂四柱床', price: 86, blurb: '四根高柱围出安静的小天地', slot: 'main', hw: .9, hd: 1 },
   // 60 = 桌子四款一个价；比书架（40）贵一档，毕竟占了后墙正中最大的一块地
   table: { id: 'table', name: '桌子', price: 60, blurb: '四款挑一，摆好随时能换', slot: 'main', hw: 0.5, hd: 0.5 },
   tableSet: { id: 'tableSet', name: '桌椅组', price: 56, blurb: '方桌配两把靠背椅', slot: 'main', hw: 0.92, hd: 0.92 },

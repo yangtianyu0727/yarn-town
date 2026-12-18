@@ -23,11 +23,10 @@ import {
   BUILDINGS,
   DECOR,
   DECOR_BY_ID,
-  FIRST_UNLOCK,
   FLOWERS,
   FLOWER_SWAP,
   FURNI,
-  HOUSES,
+  HOUSE_BY_ID,
   LAMPS,
   LAMP_SWAP,
   PLOT_BY_ID,
@@ -45,9 +44,12 @@ import {
 } from '@/game/design'
 import ShopDrawer from '@/components/ShopDrawer.vue'
 import RoomShop from '@/components/RoomShop.vue'
+import RoomLayout from '@/components/RoomLayout.vue'
+import { dyes, sunset, nextMorning, weatherNames } from '@/game/neighborhood'
 import DecorPick, { type PickKind, type PickStyle } from '@/components/DecorPick.vue'
 import LevelOverlay from '@/components/LevelOverlay.vue'
 import FarmHud from '@/components/FarmHud.vue'
+import TownMap from '@/components/TownMap.vue'
 
 /**
  * 内核实例和几个界面镜像。
@@ -84,6 +86,8 @@ const nearItemName = computed(() => {
 })
 /** 屋里点开的布置面板 */
 const roomShop = ref(false)
+const catalog=ref(false)
+watch(roomShop,on=>{if(!on)catalog.value=false})
 /**
  * 挑款面板。
  *
@@ -112,11 +116,63 @@ const veilOn = ref(false)
  * - loaded：3D 首帧就绪前盖一层「正在铺地…」，避免先看到空舞台再突然出现地面
  */
 const selected = ref<string | null>(null)
-const night = ref(false)
-function toggleNight() {
-  if (!game || !loaded.value || inside.value || inLevel.value || decorPick.value || roomShop.value) return
-  night.value = !night.value
-  game.setNight(night.value)
+const hasBed=computed(()=>Object.keys(store.life.layout??{}).some(id=>id.startsWith('bed')))
+const weatherDialog=ref<HTMLDialogElement>()
+function openWeather(){
+  if(!game || game.paused || sleeping.value || decorPick.value || !loaded.value)return
+  if(document.pointerLockElement)document.exitPointerLock()
+  weatherDialog.value?.showModal()
+  game.paused=true
+}
+function chooseWeather(index:number){
+  store.life.weather=index
+  if(store.order?.urgent)store.life.rush=true
+  game?.setDaylight(store.life.minute,index)
+  weatherDialog.value?.close()
+  showToast(`今日天气 · ${weatherNames[index]}`)
+}
+function closeWeather(){if(game)game.paused=false}
+const night=computed(()=>store.life.minute>=sunset)
+const sleeping=ref(false), restHint=ref('')
+const clock=computed(()=>[Math.floor(store.life.minute/60),store.life.minute%60].map(n=>String(n).padStart(2,'0')).join(':'))
+let dayTimer=0, elapsed=0, lastTick=0
+function tickDay(){
+  const now=performance.now(), delta=Math.min(1000,now-lastTick)
+  lastTick=now
+  if(!loaded.value || !game || game.paused || document.hidden || mode.value==='god' || decorPick.value || destination.value || roomShop.value || reading.value || inLevel.value || working.value) return
+  const target=inside.value?.id===store.life.home ? game.sleepTarget : undefined
+  restHint.value=target==='mat' ? (night.value?'铺睡垫过夜':'') : target ? (night.value?'上床睡觉':'躺下小憩') : ''
+  if(night.value)return
+  // 现实 25 秒对应游戏 1 小时，保留余数，短暂卡顿后补齐进度。
+  elapsed+=delta*60
+  const minutes=Math.floor(elapsed/25000)
+  if(!minutes)return
+  elapsed-=minutes*25000
+  const before=store.life.minute
+  store.life.minute=Math.min(sunset,before+minutes)
+  game.setDaylight(store.life.minute,store.life.weather)
+  if(before<1080 && store.life.minute>=1080)showToast('傍晚了，19:00 收工，记得回家休息')
+  if(night.value)showToast('天黑了，今天的进度已保留。回家睡一觉吧')
+}
+function restAtHome(){
+  if(!game || sleeping.value)return false
+  const target=game.sleepTarget
+  if(!target || (target==='mat' && !night.value))return false
+  sleeping.value=game.sleep(()=>{
+    sleeping.value=false
+    if(night.value){
+      nextMorning(store.life)
+      elapsed=0
+      game?.setDaylight(store.life.minute,store.life.weather)
+      showToast(`早安，第 ${store.life.day} 天 · ${weatherNames[store.life.weather]}${store.life.weather>=2?'，信箱里有加急委托':''}`)
+    }else{
+      store.life.minute+=Math.ceil((sunset-store.life.minute)/2)
+      elapsed=0
+      game?.setDaylight(store.life.minute,store.life.weather)
+      showToast(night.value?'已到 19:00，按 E 睡到明早':`小憩醒来，现在是 ${clock.value}`)
+    }
+  })
+  return sleeping.value
 }
 const locked = ref(false)
 const lockBlocked = ref(false)
@@ -129,6 +185,10 @@ const loadingTip = ref('正在铺地…')
 /** 3D 内核实例。和组件同生共死，卸载时必须 dispose，否则渲染循环会一直空转 */
 let game: TownGame | null = null
 function currentFarm(){return game!.farm}
+function ownRoom(){return game!.currentRoom!}
+function updateLayout(){if(store.life.layout)game?.applyLayout(store.life.home,store.life.layout)}
+watch(()=>[store.life.layout,store.shelves,store.tables],updateLayout,{deep:true})
+watch(roomShop,on=>{if(game)game.paused=on||inLevel.value||working.value||reading.value})
 /** 首屏那两个兜底定时器（换文案 / 超时撤遮罩），卸载时一起清掉 */
 let bootTimers: number[] = []
 /** toast 的定时器句柄：连着弹两条时要清掉上一条的计时，不然新的会提前被撤掉 */
@@ -154,7 +214,22 @@ function showToast(msg: string): void {
  * 放在 HUD 上是为了给个「下一个目标」—— 否则玩家打到第 3 关，
  * 看着六扇全锁的门，不知道要打到什么时候才有盼头。
  */
-const nextHouse = computed(() => HOUSES.find((h) => h.unlock > store.cleared) ?? null)
+import Letters from '@/components/Letters.vue'
+import { letter } from '@/game/neighborhood'
+const letters=ref<InstanceType<typeof Letters>>()
+const reading=ref(false)
+function readMail(id=''){
+  if(night.value)return showToast('邻居都休息了，明早再来吧')
+  if(!game || !loaded.value || game.paused || working.value || roomShop.value || decorPick.value || mode.value==='god')return
+  if(document.pointerLockElement)document.exitPointerLock()
+  reading.value=game.paused=true
+  letters.value?.open(id)
+}
+function mailTravel(id:string){game?.travelTo(id)}
+function closeMail(){
+  reading.value=false
+  if(game)game.paused=false
+}
 
 /** 站在哪块空地前时，那块地将来要盖的建筑名；查不到就空串，界面上别冒出 undefined */
 const nearName = computed(() => {
@@ -185,7 +260,7 @@ const goal = computed(() => {
     tip:
       lack <= 0
         ? `沿村道${zone.dir}，站到那块空地按 E`
-        : `还差 ${lack} 颗宝石，按 Tab 去缠毛线`,
+        : `还差 ${lack} 金币，按 J 接委托`,
   }
 })
 
@@ -232,10 +307,6 @@ onMounted(() => {
       onLampsSettled: (styles) => {
         store.adoptLamps(styles)
       },
-      onDoorLocked: (_id, name, need) => {
-        // 门锁着时按空格：什么都不发生会让人以为按键失灵，所以明说差多少
-        showToast(`「${name}」还差 ${need} 关才能进屋`)
-      },
       // 进 / 出屋。inside 决定 HUD 换成「屋内」那一套提示，同时把布置面板收掉；
       // 黑场单独由 onRoomFade 驱动，先黑再亮，避免玩家看见相机瞬移
       onRoomChange: (room) => {
@@ -260,6 +331,7 @@ onMounted(() => {
         lockBlocked.value = true
       },
     },
+    store.life,
   )
   // 通关进度在 pinia 里，游戏内核只认这个函数
   game.setDoorNeed(store.doorNeed)
@@ -291,8 +363,15 @@ onMounted(() => {
       loaded.value = true
     }, 20000),
   )
+  game.setDaylight(store.life.minute,store.life.weather)
+  lastTick=performance.now()
+  dayTimer=window.setInterval(tickDay,150)
   game.worldReady.then(
     () => {
+      game?.personalize(store.life)
+      updateLayout()
+      if(game)void game.furnitureReady.then(updateLayout)
+      game?.travelTo(store.life.home)
       loaded.value = true
     },
     () => {
@@ -309,6 +388,7 @@ onMounted(() => {
  * 最后才 dispose 3D。反过来做，中间那段空窗期就可能摸到 null 的 game。
  */
 onBeforeUnmount(() => {
+  window.clearInterval(dayTimer)
   window.removeEventListener('keydown', onKeyDown)
   window.clearTimeout(toastTimer)
   bootTimers.forEach((t) => window.clearTimeout(t))
@@ -327,11 +407,7 @@ watch(
   { deep: true },
 )
 
-// 刚通关就站在门口的话，门槛提示要当场从「锁着」变成「能进」
-watch(
-  () => store.cleared,
-  () => game?.setDoorNeed(store.doorNeed),
-)
+watch(()=>store.life.paint[store.life.home],()=>game?.personalize(store.life))
 
 // 家具 / 装饰一买完就往场景里塞（store 每次都是新对象，浅监听就够）
 watch(
@@ -366,22 +442,27 @@ watch(
  *   一按到底会把人从挑款面板直接踹回街上。
  * - 空格：只负责门口进出；面板开着时让位，别一边看款式一边被推进屋。
  * - E：街上最忙的键，按站位分流（屋里布置 / 空地新建 / 成品换款 / 地块规划）。
- * - Tab：去闯关。
+ * - Tab：返回自宅门口。
  *
  * 所有分支都先看 inLevel —— 闯关浮层在的时候一个键都不能漏进街道，
  * 否则玩游戏时按空格会突然被塞进屋里。
  */
 function onKeyDown(e: KeyboardEvent): void {
-  if (working.value || e.target instanceof HTMLInputElement) return
+  if (reading.value || destination.value || working.value || e.target instanceof HTMLInputElement) return
+  if(e.key.toLowerCase()==='t' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey){openWeather();return}
+  if(e.key.toLowerCase()==='j' && !e.repeat){readMail();return}
   const k = e.key.toLowerCase()
-  if (k === 'n' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey) {
-    toggleNight()
+  if (sleeping.value || (k==='e' && e.repeat)) return
+  if(k==='b' && !e.repeat && inside.value?.id===store.life.home && !decorPick.value){
+    if(document.pointerLockElement)document.exitPointerLock()
+    roomShop.value=!roomShop.value
     return
   }
   if (k === 'escape') {
     // 闯关浮层自己处理 Esc，这里直接放行，免得一按就退出关卡
     if (inLevel.value) return
     // 面板开着的时候，Esc 先收面板 —— 别一下把人从屋里踹出去
+    if(catalog.value){catalog.value=false;return}
     if (roomShop.value) {
       roomShop.value = false
       return
@@ -408,10 +489,6 @@ function onKeyDown(e: KeyboardEvent): void {
       return
     }
     if (nearDoor.value) {
-      if (nearDoor.value.need > 0) {
-        showToast(`「${nearDoor.value.name}」还差 ${nearDoor.value.need} 关才能进屋`)
-        return
-      }
       game?.enterRoom(nearDoor.value.id)
     }
     return
@@ -424,11 +501,15 @@ function onKeyDown(e: KeyboardEvent): void {
       if (roomShop.value) {
         roomShop.value = false
       } else {
+        if (inside.value.id.startsWith('shop')) return showToast('到门外工作台按 E 加工')
+        if (inside.value.id!==store.life.home) return readMail(inside.value.id)
         if (document.pointerLockElement) document.exitPointerLock()
+        if(restAtHome())return
         roomShop.value = true
       }
       return
     }
+    if(night.value)return showToast('今天收工了，按 Tab 回家睡觉')
     // 街边空地：花坛位 / 路灯位都弹四款让玩家挑（四款一个价）
     if (nearDecor.value) {
       openPick(nearDecor.value, nearDecorSpot.value?.use ?? 'flower', 'buy', null)
@@ -453,11 +534,18 @@ function onKeyDown(e: KeyboardEvent): void {
     game?.toggleView()
     return
   }
-  // Tab 去闯关。先拦掉浏览器默认的焦点跳转，再交给 openLevel 处理指针锁和暂停
-  if (k === 'tab') {
+  if (k === 'tab' && !inLevel.value && !e.altKey && !e.ctrlKey && !e.shiftKey) {
     e.preventDefault()
-    if (!inLevel.value) openLevel()
+    if (!e.repeat) goHome()
   }
+}
+
+function goHome() {
+  if (!game || !loaded.value || game.paused || mode.value==='god' || decorPick.value) return
+  roomShop.value=false
+  if (inside.value) game.exitRoom(store.life.home)
+  else if (!game.travelTo(store.life.home)) return showToast('请等场景切换完成后再试')
+  showToast(night?'空格进屋，按 E '+(hasBed.value?'在床边睡觉':'在门口铺睡垫'):'到家啦 · 空格进屋，按 E 布置家具')
 }
 
 /**
@@ -465,23 +553,46 @@ function onKeyDown(e: KeyboardEvent): void {
  * 点不到关卡里的按钮），再暂停内核的「时间」——暂停不等于停渲染，
  * 背景小镇还留在那儿，回来时不会黑一下再重画。
  */
-const farmHud=ref<InstanceType<typeof FarmHud>|null>(null)
+const homeName=computed(()=>HOUSE_BY_ID[store.life.home]?.name)
 const working=ref(false)
+const travelDialog = ref<HTMLDialogElement>()
+const destination = ref<{id:string; name:string} | null>(null)
+function askTravel(id:string, name:string) {
+  if (!game || game.paused || destination.value || !travelDialog.value || !game.canTravel(id)) return
+  game.paused = true
+  destination.value = {id,name}
+  travelDialog.value.showModal()
+}
+function finishTravel(go:boolean) {
+  const target = destination.value
+  if (!target || !game) return
+  travelDialog.value?.close()
+  destination.value = null
+  game.paused = working.value || inLevel.value
+  if (go && !game.travelTo(target.id)) showToast('暂时无法到达，请稍后再试')
+}
 function pauseCraft(on:boolean){
   working.value=on
   if(game) game.paused=on||inLevel.value
   if(on && document.pointerLockElement) document.exitPointerLock()
 }
-function openLevel(): void {
-  if(working.value)return
+let finishWeave:(()=>void)|undefined
+function openLevel(finish:()=>void): void {
+  if(!game || game.paused || working.value || inLevel.value || !store.order || store.life.ready)return
+  finishWeave=finish
   if (document.pointerLockElement) document.exitPointerLock()
   if (game) game.paused = true
   inLevel.value = true
 }
 
 /** 关掉浮层，恢复内核时间。相机状态原样保留，回来还站在原地 */
+function completeLevel(): void {
+  const finish=finishWeave
+  finishWeave=undefined
+  finish?.()
+}
 function closeLevel(): void {
-  farmHud.value?.cancelWeave()
+  finishWeave=undefined
   inLevel.value = false
   if (game) game.paused = false
 }
@@ -511,7 +622,8 @@ function buyFurni(slot: FurniSlot, id: FurniId): void {
     showToast(r.reason)
     return
   }
-  showToast(r.price > 0 ? `「${FURNI[id].name}」摆好了` : `换回「${FURNI[id].name}」`)
+  catalog.value=false
+  showToast(`「${FURNI[id].name}」已收入家具库，选中后点击地板摆放`)
 }
 
 /**
@@ -576,6 +688,7 @@ function pickStyle(style: PickStyle): void {
 
   // 书架 / 桌子：一个入口管买 / 换，价由 store 按「原来有没有这一件」判
   if (pick.kind === 'shelf' || pick.kind === 'table') {
+    roomShop.value=true
     const r =
       pick.kind === 'shelf'
         ? store.buyShelf(pick.id, style as ShelfStyle)
@@ -590,10 +703,10 @@ function pickStyle(style: PickStyle): void {
     }
     showToast(
       pick.mode === 'swap'
-        ? `换成「${name}」· ${r.price} 宝石`
+        ? `换成「${name}」· ${r.price} 金币`
         : r.price > 0
-          ? `摆上了「${name}」· ${r.price} 宝石`
-          : `摆上了「${name}」`,
+          ? `「${name}」已收入家具库 · ${r.price} 金币`
+          : `已选择「${name}」`,
     )
     return
   }
@@ -608,7 +721,7 @@ function pickStyle(style: PickStyle): void {
       showToast(r.reason)
       return
     }
-    showToast(`换成「${name}」· ${r.price} 宝石`)
+    showToast(`换成「${name}」· ${r.price} 金币`)
     return
   }
 
@@ -620,7 +733,7 @@ function pickStyle(style: PickStyle): void {
     showToast(r.reason)
     return
   }
-  showToast(pick.kind === 'flower' ? `种下了「${name}」· ${r.price} 宝石` : `立起了「${name}」· ${r.price} 宝石`)
+  showToast(pick.kind === 'flower' ? `种下了「${name}」· ${r.price} 金币` : `立起了「${name}」· ${r.price} 金币`)
 }
 </script>
 
@@ -629,25 +742,46 @@ function pickStyle(style: PickStyle): void {
   <div class="town">
     <!-- 3D 画布宿主。ref 交给 TownGame 去挂 renderer，尺寸由 CSS 撑满整屏 -->
     <div ref="host" class="canvasHost" />
-    <FarmHud ref="farmHud" @craft="pauseCraft" @weave="openLevel" v-if="loaded" :farm="currentFarm()" :active="!inside && !inLevel && mode !== 'god' && !decorPick && !roomShop" />
+    <TownMap v-if="loaded && !inside && !inLevel && !working && !decorPick && mode !== 'god'" :player="currentFarm()" @select="askTravel" />
+    <dialog ref="travelDialog" class="travel" aria-labelledby="travel-name" aria-describedby="travel-question" @cancel.prevent="finishTravel(false)">
+      <strong id="travel-name">{{ destination?.name }}</strong>
+      <p id="travel-question">要瞬移到这里的门口吗？</p>
+      <button autofocus @click="finishTravel(false)">否</button>
+      <button class="go" @click="finishTravel(true)">是</button>
+    </dialog>
+    <dialog ref="weatherDialog" class="weatherPanel" aria-label="调节天气" @keydown.stop @close="closeWeather">
+      <strong>调节天气</strong>
+      <p>立即生效，明早恢复随机天气</p>
+      <div><button v-for="(name,i) in weatherNames" :key="name" :aria-pressed="store.life.weather===i" @click="chooseWeather(i)">{{name}}</button></div>
+      <button @click="weatherDialog?.close()">取消</button>
+    </dialog>
+    <Letters ref="letters" :indoor="!!inside" :here="inside?.id || nearDoor?.id || ''" @close="closeMail" @travel="mailTravel" />
+    <FarmHud @weave="openLevel" @craft="pauseCraft" v-if="loaded" :farm="currentFarm()" :active="!night && !reading && !inside && !inLevel && mode !== 'god' && !decorPick && !roomShop && !destination" />
 
     <!-- 顶部 HUD：左边是「我有多少宝石 / 下一步建什么 / 屋里叫什么」，
          右边是「去闯关 / 还差几关开下一栋」。整条不接鼠标，免得挡视角 -->
-    <div class="hud">
+    <div v-if="sleeping" class="sleepVeil">{{night?'晚安，明早见':'小憩片刻'}}</div>
+    <div v-show="!sleeping" class="hud">
       <div class="hudLeft">
         <!-- 宝石余额：全游戏唯一的货币，所有价格都以它为单位 -->
         <div class="gems">
           <span class="gem" />
-          <span class="num">{{ store.gems }}</span>
+          <span class="num">{{ store.gems }} 金币 · {{store.life.name}} / {{homeName}}</span>
         </div>
 
         <!-- 下一步目标卡：只在街上、且不在闯关时出现。
              第一栋房建之前标题写「从这儿开始」，之后变「下一步」，
              让新玩家一进来就知道该往哪走，而不是对着一圈空地发呆 -->
-        <div v-if="goal && !inLevel && !inside" class="goal" :class="{ ready: goal.afford }">
+        <div v-if="night && !inside" class="goal"><b>今晚收工了</b><div>Tab 回家 · 空格进屋 · 床边按 E 睡觉</div></div>
+        <div v-else-if="!inLevel && !inside && mode !== 'god' && (store.order || !nearPlot)" class="goal" :class="{ ready: store.life.ready }">
+          <div class="goalHead"><span class="pin" />{{store.order?.urgent?'加急 · ':''}}{{ store.order ? `${store.order.who} · ${store.order.house}` : '欢迎入住' }}</div>
+          <div class="goalRow"><b>{{ store.order ? (store.life.ready ? '送出' : '制作') + dyes[store.order.target] + store.order.item.name : '按 J 拆开邻居的来信' }}</b><span v-if="store.order">+{{ store.order.reward }} 金币</span></div>
+          <div class="goalTip">{{ store.life.ready ? '按 J 前往委托人家，在门口或屋内交付' : store.order ? '按 J 去草甸 · 织造工艺为' + store.order.item.method : '拜访邻居时，也可以进屋按 E 交谈' }}</div>
+        </div>
+        <div v-else-if="goal && !inLevel && !inside" class="goal" :class="{ ready: goal.afford }">
           <div class="goalHead">
             <span class="pin" />
-            {{ store.builtCount === 0 ? '从这儿开始' : '下一步' }}
+            小镇建设
             <span class="zone">{{ goal.zoneName }}</span>
           </div>
           <div class="goalRow">
@@ -665,29 +799,20 @@ function pickStyle(style: PickStyle): void {
         </div>
       </div>
 
-      <!-- 右侧主区和副行：「去缠毛线」是宝石的唯一来源，永远在；
-           下面那行只在街上显示，直接算出下一栋房还差几关 -->
+      <!-- 返回自宅与居民来信 -->
       <div class="hudRight">
-        <button v-if="!inside && !inLevel" class="skySwitch" :class="{ dark: night }" :aria-pressed="night" title="切换昼夜 (N)" @click.stop="toggleNight">
+        <button v-if="!inLevel" class="skySwitch" :class="{ dark: night }" title="切换今日天气" aria-haspopup="dialog" @click="openWeather">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-            <path v-if="!night" d="M20.8 15.3A9.4 9.4 0 018.7 3.2a9.5 9.5 0 1012.1 12.1Z"/>
+            <path v-if="night" d="M20.8 15.3A9.4 9.4 0 018.7 3.2a9.5 9.5 0 1012.1 12.1Z"/>
             <g v-else><circle cx="12" cy="12" r="5"/><path stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></g>
-          </svg>{{ night ? '切到白天' : '切到夜晚' }} · N
+          </svg>第 {{store.life.day}} 天 · {{clock}} · {{weatherNames[store.life.weather]}} · T ▾
         </button>
-        <button class="levelBtn" @click="openLevel">
-          <span class="yarn" />
-          去缠毛线
-          <span class="lvNo">第 {{ store.level }} 关</span>
+        <button v-if="loaded && !inLevel && !working && !decorPick && mode !== 'god'" class="levelBtn" @click="goHome">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M2 11 12 3 22 11 M5 9v12h5v-7h4v7h5V9"/></svg>
+          {{night?'回家睡觉':'装扮我的家'}}
+          <span class="lvNo">Tab</span>
         </button>
-        <!-- 房屋解锁只看累计通关数（h1..h6 = 10/20/30/40/50/60）。
-             把「差几关」摆在这里，省得玩家自己数还剩多少 -->
-        <div v-if="!inside && !inLevel" class="houseProg">
-          <template v-if="nextHouse">
-            <template v-if="store.cleared > 0">已通关 {{ store.cleared }} 关 · </template>
-            再通 {{ nextHouse.unlock - store.cleared }} 关开「{{ nextHouse.name }}」
-          </template>
-          <template v-else>六栋房都开了</template>
-        </div>
+        <button v-if="loaded && !night && !inLevel && mode !== 'god'" class="mailBtn" @click="readMail()">J · {{store.order ? (store.life.ready?'交付给'+store.order.who:'制作'+store.order.item.name) : '邻居来信'}} / 我的家</button>
       </div>
     </div>
 
@@ -708,63 +833,44 @@ function pickStyle(style: PickStyle): void {
     <div v-if="mode !== 'god' && !inLevel && !roomShop && !decorPick" class="hintStack">
       <!-- 空地：花坛位和路灯位共用一条提示，只有价格和动词不同。
            用途由 nearDecorSpot.use 决定，站到哪块地文案就换哪套 -->
-      <div v-if="nearDecor && !inside" class="eHint">
+      <div v-if="nearDecor && !inside && !night" class="eHint">
         <kbd>E</kbd>
-        <span v-if="nearDecorSpot?.use === 'lamp'">立一盏路灯 · {{ DECOR.lamp.price }} 宝石 · 四款挑一</span>
-        <span v-else>种花坛 · {{ DECOR.flower.price }} 宝石 · 四款挑一</span>
+        <span v-if="nearDecorSpot?.use === 'lamp'">立一盏路灯 · {{ DECOR.lamp.price }} 金币 · 四款挑一</span>
+        <span v-else>种花坛 · {{ DECOR.flower.price }} 金币 · 四款挑一</span>
       </div>
       <!-- 已经摆好的成品：换款提示。末尾叠一句「现在：某某」，
            用淡一档的颜色压住，不跟「换一款」抢眼球 -->
-      <div v-if="nearItem && !nearDecor && !inside" class="eHint">
+      <div v-if="nearItem && !nearDecor && !inside && !night" class="eHint">
         <kbd>E</kbd>
         <span>
           换一款 ·
-          {{ nearItemKind === 'lamp' ? LAMP_SWAP : FLOWER_SWAP }} 宝石
+          {{ nearItemKind === 'lamp' ? LAMP_SWAP : FLOWER_SWAP }} 金币
         </span>
         <span class="sep">·</span>
         <span class="now">现在：{{ nearItemName }}</span>
       </div>
       <!-- 待建地块：按 E 升上帝视角去规划。排在装饰和成品后面，
            同一站位有装饰时优先显示装饰那条 -->
-      <div v-if="nearPlot && !nearDecor && !nearItem && !inside" class="eHint">
+      <div v-if="nearPlot && !nearDecor && !nearItem && !inside && !night" class="eHint">
         <kbd>E</kbd>
         <span>规划「{{ nearName }}」</span>
       </div>
-      <!-- 门口。锁着时整条换成深木色：锁图标 + 还需通关数 + 已通关数，
-           只报进度、不弹窗、不闪黑场 —— 别让人误以为自己被赶出去。
-           开着时才是「空格 · 进」 -->
-      <div v-if="nearDoor && !inside" class="eHint" :class="{ locked: nearDoor.need > 0 }">
-        <template v-if="nearDoor.need > 0">
-          <span class="lockBadge">
-            <svg viewBox="0 0 16 16" aria-hidden="true">
-              <path
-                d="M5 7.2V5.3a3 3 0 0 1 6 0v1.9"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-              />
-              <rect x="3.1" y="7.2" width="9.8" height="6.2" rx="1.7" fill="currentColor" />
-            </svg>
-          </span>
-          <span>需通关 {{ nearDoor.need + store.cleared }} 关</span>
-          <span class="sep">·</span>
-          <span class="done">已通关 {{ store.cleared }}</span>
-        </template>
-        <template v-else>
-          <kbd class="wide">空格</kbd>
-          <span>进「{{ nearDoor.name }}」</span>
-        </template>
+      <div v-if="nearDoor && !inside" class="eHint">
+        <kbd class="wide">空格</kbd>
+        <span>进「{{ nearDoor.name }}」</span>
       </div>
       <!-- 屋里：E 开布置面板，空格出门。屋里按 E 不进上帝视角，
            这是它和街上 E 键最重要的区别 -->
       <div v-if="inside" class="eHint">
-        <kbd>E</kbd>
-        <span>布置屋子</span>
+        <span v-if="night && inside.id!==store.life.home">已经收工，按 Tab 回家休息</span>
+        <span v-else-if="inside.id.startsWith('shop')">加工请到门外工作台</span>
+        <span v-else-if="inside.id!==store.life.home"><kbd>E</kbd> 与{{letter(store.life,inside.id)?.who}}交谈</span>
+        <template v-else-if="restHint"><kbd>E</kbd>{{restHint}} · <kbd>B</kbd>布置屋子</template>
+        <template v-else><kbd>E</kbd><span>布置屋子{{night?(hasBed?' · 靠近床边睡觉':' · 回门口铺睡垫'):''}}</span></template>
       </div>
       <div v-if="inside" class="eHint">
         <kbd class="wide">空格</kbd>
-        <span>出门</span>
+        <span>出门 · 按住左键拖动看四周</span>
       </div>
     </div>
 
@@ -778,7 +884,7 @@ function pickStyle(style: PickStyle): void {
       <span class="sep">·</span>
       <span>V 切第一人称看细节</span>
       <span class="sep">·</span>
-      <span>通关 {{ FIRST_UNLOCK }} 关就能进屋</span>
+      <span>空格进屋 · Esc 释放鼠标后可点地图瞬移</span>
     </div>
 
     <!-- 进屋 / 出门的黑场。常驻 DOM 只切 opacity，
@@ -796,15 +902,16 @@ function pickStyle(style: PickStyle): void {
 
     <!-- 屋内布置面板。站在屋里按 E 才挂载，关掉即卸载。
          普通家具走 @buy，书架 / 桌子先走 @shelf / @table 弹款式再收钱 -->
+    <RoomLayout v-if="roomShop && inside" :room="ownRoom()" @close="roomShop=false" @shop="catalog=true" />
     <RoomShop
-      v-if="roomShop && inside"
+      v-if="roomShop && inside && catalog"
       :house-id="inside.id"
       :house-name="inside.name"
       :wood="inside.wood"
       @buy="buyFurni"
       @shelf="openShelfPick"
       @table="openTablePick"
-      @close="roomShop = false"
+      @close="catalog = false"
     />
 
     <!-- 四类物品共用同一个挑款面板（花坛 / 路灯 / 书架 / 桌子）。
@@ -822,7 +929,7 @@ function pickStyle(style: PickStyle): void {
     <div v-if="toast" class="toast">{{ toast }}</div>
 
     <!-- 闯关浮层：挂载即盖满全屏，退出由它自己 emit exit -->
-    <LevelOverlay v-if="inLevel" @woven="farmHud?.finishWeave()" @exit="closeLevel" />
+    <LevelOverlay v-if="inLevel" @woven="completeLevel" @exit="closeLevel" />
 
     <!-- 首屏就绪前的遮罩。纯色底 + 一句进度，防止先看到空舞台 -->
     <div v-if="!loaded" class="loading">{{ loadingTip }}</div>
@@ -830,6 +937,16 @@ function pickStyle(style: PickStyle): void {
 </template>
 
 <style scoped>
+.sleepVeil{position:absolute;inset:0;z-index:60;display:grid;place-items:center;color:#fff3dc;background:#192039;font-size:24px;letter-spacing:4px;animation:restFade 3.4s ease both}
+@keyframes restFade{0%,55%{opacity:0}90%,100%{opacity:1}}
+.town:has(.sleepVeil) .hintStack{display:none}
+.travel{margin:auto;padding:26px 30px;background:#fff5de;color:#613d28;text-align:center;border:3px solid #e3bb83;border-radius:24px;box-shadow:0 10px 40px #3b29194d}
+.travel::backdrop{background:#20333280}
+.travel strong{font-size:22px}
+.travel p{margin:8px 0 20px}
+.travel button{cursor:pointer;font:inherit;font-weight:700;border:none;border-radius:18px;padding:10px 32px;margin:0 6px;background:#edd9b7;color:#65472f}
+.travel .go{background:#277762;color:white}
+.travel button:hover{filter:brightness(1.1)}
 /* 页面根：撑满父容器、裁掉 3D 溢出。天空蓝是底衬 —— 场景还没加载出来时
    先看到的是这片颜色，不是白屏；同时兜住窗口缩放的瞬间空白 */
 .town {
@@ -960,9 +1077,8 @@ function pickStyle(style: PickStyle): void {
   width: 13px;
   height: 13px;
   background: linear-gradient(140deg, #f3c96b, #d9922c);
-  transform: rotate(45deg);
-  border-radius: 3px;
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.5);
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 2px #ffdc80, 0 1px 0 #a55d12;
 }
 .num {
   font-size: 17px;
@@ -978,7 +1094,8 @@ function pickStyle(style: PickStyle): void {
   gap: 6px;
 }
 /* 通关进度：小字 + 淡底药丸。信息密度低，不能跟主按钮抢分量 */
-.houseProg {
+.mailBtn {
+  pointer-events:auto;cursor:pointer;border:2px solid #f8cb78;font-weight:800;min-height:34px;
   font-size: 12px;
   line-height: 1;
   color: #6b543a;
@@ -990,6 +1107,13 @@ function pickStyle(style: PickStyle): void {
 }
 /* 主按钮「去缠毛线」。pointer-events: auto 是 HUD 里唯一放开鼠标的元素 ——
    整条 HUD 不接事件，只有这个按钮要能点 */
+.weatherPanel{pointer-events:auto;margin:auto;border:0;border-radius:22px;padding:24px;background:#fff6e4;color:#64432b;text-align:center;font-size:19px}
+.weatherPanel::backdrop{background:#14243766}
+.weatherPanel p{font-size:14px}
+.weatherPanel div{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-bottom:14px}
+.weatherPanel button{cursor:pointer;border:0;border-radius:12px;background:#f5dfb8;color:inherit;font-weight:700;padding:12px 22px}
+.weatherPanel button[aria-pressed=true]{background:#286753;color:white}
+.weatherPanel button:hover{box-shadow:0 0 0 2px #c98a49}
 .skySwitch {
   order: 2; pointer-events: auto; display: flex; gap: 6px; align-items: center;
   cursor: pointer; border: 1px dashed #ffffff94; border-radius: 24px;
@@ -1197,6 +1321,7 @@ function pickStyle(style: PickStyle): void {
 /* toast：顶部 84px，避开通关按钮和 HUD；深底白字，0.25s 从上往下淡入。
    只做动画不做位移逻辑，消失靠 showToast 把值清空 */
 .toast {
+  z-index: 28;
   position: absolute;
   left: 50%;
   top: 84px;

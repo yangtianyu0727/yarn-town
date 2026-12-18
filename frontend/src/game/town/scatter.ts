@@ -26,7 +26,7 @@ const STRETCH = HALF_Z / HALF_X
 // -0.075 比 world 里镇外大地面（-0.08）高 5mm：贴着放会闪面，抬高一点就稳定；
 // 判定用 0.9m 的余量，避免刚好压在草地边缘的物件一脚踩空。
 function groundY(x: number, z: number): number {
-  return Math.abs(x) > HALF_X + 0.9 || Math.abs(z) > HALF_Z + 0.9 ? -0.075 : 0
+  return Math.abs(x) > TOWN.outerX + .8 || z < TOWN.north - .8 || z > HALF_Z + .8 ? -.075 : 0
 }
 
 /** 到村道中心线的距离（用采样点近似，间距约 0.3m，够准） */
@@ -55,6 +55,7 @@ const WHEEL = { x: 5.0, z: 15.0, r: 1.7 }
 // 房子取 3.6 半边长：房体沿街占 4.2～4.6m（半宽 2.1～2.3），再留出屋檐和墙根的余量；
 // 地块取 2.9，比 plotSize/2 多留 0.7 给四角木桩和拾取范围。
 function blocked(x: number, z: number, pad: number): boolean {
+  if (Math.abs(x) < TOWN.outerX && z >= TOWN.north && z <= TOWN.halfZ && (Math.abs(x) > 10 || z < -17)) return true
   if (z > 18.8 && Math.abs(x) < 12.5) return true
   // 村道 + 两侧留白（路边圆花坛也在这条带里，一并避开）
   if (distToLane(x, z) < LANE_WIDTH / 2 + 2.4 + pad) return true
@@ -161,7 +162,7 @@ export function buildRocks(root: THREE.Object3D): void {
 
   let i = 0
   while (i < count) {
-    const [x, z] = randPosInRing(rng, 5, HALF_X * 1.65)
+    const [x, z] = randPosInRing(rng, 5, TOWN.outerX * 1.3)
     if (blocked(x, z, 0.45)) continue
     const s = 0.5 + rng() * 1.1
     pos.set(x, groundY(x, z) + 0.06 * s, z)

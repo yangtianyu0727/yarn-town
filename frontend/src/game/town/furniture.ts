@@ -513,7 +513,13 @@ function planter(p: FurniPalette): THREE.Group {
 
 /* ------------------------------------------------------------ 出口 */
 
+import { bedInstance } from './bedframes'
+
 const BUILDERS: Record<FurniId, (p: FurniPalette) => THREE.Group> = {
+  bedWheat: () => bedInstance('bedWheat'),
+  bedRose: () => bedInstance('bedRose'),
+  bedAcorn: () => bedInstance('bedAcorn'),
+  bedLaurel: () => bedInstance('bedLaurel'),
   // 桌子的四款是 GLB，这里只做兜底 —— 模型没下完的那零点几秒，
   // 后墙正中先摆一对方桌配椅，等 `refreshTable()` 换掉。名字会变成 furni-table。
   table: tableSet,

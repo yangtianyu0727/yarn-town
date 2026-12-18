@@ -1,4 +1,7 @@
 import { gardenTree, mountainValley } from './landscape'
+import { buildHamlet, markEntry } from './hamlet'
+import { DISTRICT, GATE } from '../design'
+import { workshopSites } from './pasture'
 import { weave, wool, woolEnabled } from './wool'
 /**
  * 小镇场景：天空 / 地面 / 村道 / 栅栏 / 六栋房子 / 花坛 / 植被 / 地块
@@ -466,6 +469,7 @@ function assignSpread<T extends string>(
  */
 export class TownWorld {
   readonly root = new THREE.Group()
+  readonly interiors = new THREE.Group()
   readonly plots = new Map<string, PlotVisual>()
   readonly pickMeshes: THREE.Mesh[] = []
 
@@ -572,7 +576,7 @@ export class TownWorld {
    * 重资源全部异步，先保证站在门口能看见一个完整的院子。
    */
   constructor(scene: THREE.Scene) {
-    scene.add(this.root)
+    scene.add(this.root, this.interiors)
 
     this.laneCurve = new THREE.CatmullRomCurve3(
       LANE.map(([x, z]) => new THREE.Vector3(x, 0, z)),
@@ -599,11 +603,14 @@ export class TownWorld {
     // 线上首屏就是这么被拖到十几秒的（loadFlowers 内部有缓存，重复调用无副作用）。
     void loadFlowers()
     this.housesReady = this.buildHouses()
+    const hamletReady = this.housesReady.then(() => {
+      if (!this.disposed) return buildHamlet(this.root, () => this.disposed)
+    })
     this.bedsReady = this.housesReady.then(() => this.flushBeds())
     // 首屏该等的三样：门、房、门口花坛。Promise.all 里任何一个 reject 都算失败，
     // 但门和房子各自的 catch 已经把错误吞掉了（最差是退回兜底模型），所以这里
     // 实际只会在极端情况下 reject —— 外壳那边另外挂了超时兜底，不会卡死遮罩。
-    this.coreReady = Promise.all([this.gateReady, this.housesReady, this.bedsReady]).then(
+    this.coreReady = Promise.all([this.gateReady, this.housesReady, this.bedsReady, hamletReady]).then(
       () => undefined,
     )
     // 路灯排在花坛之后：两批模型各 1MB 出头，同时解会把首帧拖长
@@ -686,6 +693,7 @@ export class TownWorld {
           cloudMap: { value: this.cloudMap },
           skyTime: this.breeze,
           nightMix: this.nightMix,
+          weather: this.weather,
           woolMap: { value: wool.map },
           woolMean: { value: wool.mean },
           cloudWool: { value: woolEnabled ? .32 : 0 },
@@ -775,11 +783,11 @@ export class TownWorld {
     weave(grass, 14, .68)
     this.root.add(
       flat(
-        TOWN.halfX * 2 + 1.6,
-        TOWN.halfZ * 2 + 1.6,
+        TOWN.outerX * 2 + 1.6,
+        TOWN.halfZ - TOWN.north + 1.6,
         grass,
         0,
-        0,
+        (TOWN.halfZ + TOWN.north) / 2,
         0.002,
         3.6,
       ),
@@ -852,8 +860,10 @@ export class TownWorld {
    * 改院墙尺寸时两处都得改，否则会出现「看着有墙、人却能穿过去」。
    */
   private buildFence(): void {
-    const hx = TOWN.halfX
+    const hx = TOWN.outerX
     const hz = TOWN.halfZ
+    const north = TOWN.north
+    const gap = GATE.halfWidth + .5
     const woodMat = new THREE.MeshStandardMaterial({ color: 0xc09468, roughness: 0.95 })
     const darkMat = new THREE.MeshStandardMaterial({ color: 0xa87c52, roughness: 0.95 })
 
@@ -866,11 +876,11 @@ export class TownWorld {
     ;[0.38, 0.74].forEach((y) => {
       // 只做上下两道横杆，不做竖密条：村里没刷漆的矮栏杆就是这个密度，
       // 条子一多就成了公园围栏，挡住院子里花的视线。
-      rail(hx * 2, 0.1, 0, -hz, y)
-      rail(hx - 2.2, 0.1, -(hx + 2.2) / 2, hz, y)
-      rail(hx - 2.2, 0.1, (hx + 2.2) / 2, hz, y)
-      rail(0.1, hz * 2, -hx, 0, y)
-      rail(0.1, hz * 2, hx, 0, y)
+      rail(hx * 2, .1, 0, north, y)
+      for (const side of [-1, 1]) {
+        rail(hx - gap, .1, side * (hx + gap) / 2, hz, y)
+        rail(.1, hz - north, side * hx, (hz + north) / 2, y)
+      }
     })
 
     const posts: [number, number, number][] = []
@@ -878,11 +888,12 @@ export class TownWorld {
     // 南面 |x| ≤ 2.2 的柱子跳过 —— 那两根门柱由拱门模型自己带。
     const step = 2.6
     for (let v = -hx; v <= hx + 0.01; v += step) {
-      posts.push([v, -hz, 0.98])
-      // 南面留出门洞
-      if (Math.abs(v) > 2.2) posts.push([v, hz, 0.98])
+      posts.push([v, north, 0.98])
+      if (Math.abs(v) > gap) posts.push([v, hz, 0.98])
     }
-    for (let v = -hz; v <= hz + 0.01; v += step) {
+    const spans = Math.ceil((hz - north) / step)
+    for (let i = 1; i < spans; i++) {
+      const v = north + (hz - north) * i / spans
       posts.push([-hx, v, 0.98])
       posts.push([hx, v, 0.98])
     }
@@ -1045,7 +1056,7 @@ export class TownWorld {
           // 进屋就是把外壳藏掉、把屋子亮出来（见 rooms.ts 顶部说明）
           this.rooms.set(
             h.def.id,
-            buildRoom(h.def, h.halfX, this.root, h.group, {
+            buildRoom(h.def, h.halfX, this.interiors, h.group, {
               shelfLib: () => this.shelfLib,
               shelfStyle: () => this.shelfOverride?.[h.def.id] ?? SHELF_ORDER[0]!,
               tableLib: () => this.tableLib,
@@ -1318,7 +1329,7 @@ export class TownWorld {
             Math.abs(cz - h.def.z) < h.halfZ + 1.7 &&
             Math.sign(cx) === Math.sign(h.def.x),
         )
-        if (atDoor) continue
+        if (atDoor || Math.abs(cz - (cx < 0 ? -2.1 : 3.6)) < 2.4) continue
 
         const g = new THREE.Group()
         const rot = Math.atan2(tx, tz)
@@ -1386,19 +1397,38 @@ export class TownWorld {
   // clone(true) 共享几何体与材质，只多两个 draw call；y = -0.075 是镇外地面的高度。
   // 朝向统一用 atan2(-x, -z) 扭向院子，隔着矮栅栏看出去能看见它们的正面。
   private addNeighbors(list: LoadedHouse[]): void {
-    const picks: [number, number, number][] = [
-      [-30, 12, 0.9],
-      [31, -14, -0.86],
-    ]
-    picks.forEach(([x, z, s], i) => {
-      const src = list[(i * 2 + 1) % list.length]
-      if (!src) return
-      const clone = src.group.clone(true)
-      clone.scale.setScalar(s)
-      clone.position.set(x, -0.075, z)
-      clone.rotation.y = Math.atan2(-x, -z)
-      this.root.add(clone)
+    const stone = new THREE.MeshStandardMaterial({map:stoneMap(),roughness:.96})
+    for (const side of [-1,1]) {
+      this.root.add(flat(1.65,34,stone,side*11.9,-4,.013))
+      this.root.add(flat(11.9,1.6,stone,side*5.95,side<0?-2.1:3.6,.015))
+    }
+    this.root.add(flat(25.4,1.75,stone,0,-21,.016),flat(1.7,5,stone,0,-18.5,.014))
+    const workshops = workshopSites.map(({name,x,z},i) => {
+      return {...list[i]!.def,id:`shop${i}`,name,x,z:z-1.62,
+        rotY:-Math.sign(x)*Math.PI/2,hx:2.25,hz:2.5,unlock:0}
     })
+    for (const def of [...DISTRICT,...workshops]) {
+      const {x,z,id,hx,hz} = def
+      const shop = workshops.indexOf(def)
+      if (id === 'n1' || id === 'n2') {
+        const src = list[id==='n1'?1:3]!
+        const clone = src.group.clone(true)
+        clone.scale.multiplyScalar(hx / Math.max(src.halfX,src.halfZ))
+        clone.position.set(x,0,z)
+        clone.rotation.y += def.rotY-src.def.rotY
+        this.root.add(clone)
+      }
+      const room = buildRoom(def,def.rotY===0?hz:hx,this.interiors,this.root,{
+        shelfLib:()=>this.shelfLib, shelfStyle:()=>this.shelfOverride?.[id] ?? SHELF_ORDER[0]!,
+        tableLib:()=>this.tableLib, tableStyle:()=>this.tableOverride?.[id] ?? TABLE_ORDER[0]!,
+      })
+      this.rooms.set(id,room)
+      markEntry(this.root,room,shop)
+      const door = room.door
+      if (shop >= 0) this.root.add(flat(2.8,1.35,stone,Math.sign(x)*4.6,z,.018))
+      else if (def.rotY) this.root.add(flat(Math.abs(door.x)-11.9,1.4,stone,(door.x+Math.sign(x)*11.9)/2,z,.018))
+      else this.root.add(flat(1.45,2,stone,x,door.z+1,.018))
+    }
   }
 
   /* ------------------------------------------------------ 花坛 */
@@ -2257,13 +2287,14 @@ export class TownWorld {
 
   private readonly breeze = { value: 0 }
   private readonly cloudMap = cloudTexture()
+  readonly weather = { value: 0 }
   readonly nightMix = { value: 0 }
   sunDisc!: THREE.Sprite
   private buildScenery(): void {
     mountainValley(this.root)
     const trees: [number, number, number][] = [
-      [-19, 22, 1.0], [-24, 12, 0.9], [-20, 2, 1.1], [-25, -10, 1.0],
-      [19, 24, 0.95], [24, 14, 1.05], [20, 2, 0.95], [26, -8, 1.1],
+      [-19, 22, 1.0], [-24, 12, 0.9], [-22, 1, 1.1], [-25, -10, 1.0],
+      [19, 24, 0.95], [24, 14, 1.05], [23, 6, 0.95], [26, -8, 1.1],
       [-18, -22, 1.0], [18, -21, 1.05], [-13, 24, 0.85], [13, 26, 0.9],
       [-30, -24, 1.2], [32, -24, 1.2], [-33, 16, 1.25], [34, 18, 1.2],
       [-11, -30, 1.15], [13, -31, 1.1], [-28, 32, 1.2], [30, 33, 1.15],

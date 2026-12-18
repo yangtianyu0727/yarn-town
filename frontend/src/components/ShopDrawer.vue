@@ -60,7 +60,7 @@ const isActive = computed(() =>
  * 微任务在导航前跑完 —— 若以后出现「重置后宝石没清干净」，先查这个时序。
  */
 function resetGame(): void {
-  if (window.confirm('清空宝石和已经建好的房子，从头开始？')) {
+  if (window.confirm('重置金币、地块、家具、街道装饰和小游戏进度？入住信息、配色、委托和牧场进度会保留。')) {
     store.reset()
     window.location.reload()
   }
@@ -115,7 +115,7 @@ function resetGame(): void {
     <!-- 脚注：已建进度、宝石来源提示，最右边是危险操作「重置」 -->
     <div class="foot">
       <span>已建 {{ store.builtCount }} / {{ PLOTS.length }} 块地</span>
-      <span class="hint">关卡赚宝石 · 攒够了就回来建</span>
+      <span class="hint">帮邻居赚金币 · 攒够了就回来建</span>
       <button class="reset" @click="resetGame">重置</button>
     </div>
   </div>

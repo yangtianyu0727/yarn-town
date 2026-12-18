@@ -7,8 +7,9 @@
  * 玩家不用为「沙发该往前挪十厘米」这种事发愁。
  */
 import { computed } from 'vue'
+import { bedAvailable } from '@/game/town/bedframes'
 import { useGame } from '@/stores/useGame'
-import { FURNI, SLOT_FURNI, SLOT_LABEL, SLOT_ORDER, type FurniId, type FurniSlot } from '@/game/design'
+import { BED_FRAMES, FURNI, SLOT_FURNI, SLOT_LABEL, SLOT_ORDER, type FurniId, type FurniSlot } from '@/game/design'
 
 /**
  * 房号、屋名、木地板名都由 TownView 传进来。
@@ -42,12 +43,14 @@ const store = useGame()
  * 不是当前是否摆着。只看当前的话，撤下来的东西再想装回去还得再付一次钱。
  */
 const slots = computed(() =>
-  SLOT_ORDER.map((slot) => ({
-    slot,
-    label: SLOT_LABEL[slot],
-    items: SLOT_FURNI[slot].map((id) => {
+  [
+    { slot: 'main' as const, label: '床具', ids: BED_FRAMES },
+    ...SLOT_ORDER.map(slot => ({slot, label: SLOT_LABEL[slot], ids: SLOT_FURNI[slot]})),
+  ].map(({slot, label, ids}) => ({
+    slot, label,
+    items: ids.map((id: FurniId) => {
       const def = FURNI[id]
-      const current = store.furniAt(props.houseId, slot) === id
+      const current = store.life.layout ? !!store.life.layout[id] : store.furniAt(props.houseId, slot) === id
       const owned = store.ownsFurni(id)
       const price = owned ? 0 : def.price
       return {
@@ -67,7 +70,7 @@ const slots = computed(() =>
 
 /** 已经摆上的位子数，给标题后面那句「摆了 2 / 4 件」用 */
 const doneCount = computed(
-  () => SLOT_ORDER.filter((s) => store.furniAt(props.houseId, s) !== null).length,
+  () => Object.keys(store.life.layout??{}).length,
 )
 
 /** 书架 / 桌子先问款式再收钱；别的家具点一下就摆上 */
@@ -80,6 +83,7 @@ function pick(slot: FurniSlot, id: FurniId): void {
     emit('table')
     return
   }
+  if(store.ownsFurni(id))return emit('close')
   emit('buy', slot, id)
 }
 </script>
@@ -93,11 +97,11 @@ function pick(slot: FurniSlot, id: FurniId): void {
     <div class="head">
       <div class="who">
         <span class="nm">{{ houseName }}</span>
-        <span class="wd">{{ wood }} · 摆了 {{ doneCount }} / {{ SLOT_ORDER.length }} 件</span>
+        <span class="wd">{{ wood }} · 已摆 {{ doneCount }} 件 · 购买后回家具库摆放</span>
       </div>
       <div class="purse">
         <span class="gem" />
-        <span class="num">{{ store.gems }}</span>
+        <span class="num">{{ store.gems }} 金币</span>
       </div>
       <button class="close" @click="emit('close')">Esc 收起来</button>
     </div>
@@ -105,14 +109,14 @@ function pick(slot: FurniSlot, id: FurniId): void {
     <!-- 四列位子：后墙 main / 侧墙 wall / 地板 floor / 墙角 corner。
          每个位先给一个小标题，下面才是候选家具 -->
     <div class="grid">
-      <div v-for="g in slots" :key="g.slot" class="slot">
+      <div v-for="g in slots" :key="g.label" class="slot">
         <div class="slotHead">{{ g.label }}</div>
         <!-- 三种视觉状态互斥：on = 正摆着，free = 买过可免费换回，
              poor = 钱不够且不是当前款（压暗但不禁用，点了会提示差多少） -->
         <button
           v-for="it in g.items"
           :key="it.id"
-          class="item"
+          class="item" :disabled="!bedAvailable(it.id)" :data-product="it.id"
           :class="{ on: it.current, free: it.owned && !it.current, poor: !it.afford && !it.current }"
           @click="pick(g.slot, it.id)"
         >
@@ -120,10 +124,11 @@ function pick(slot: FurniSlot, id: FurniId): void {
             <span class="nm">{{ it.def.name }}</span>
             <!-- 状态标签三分支：当前款写「摆着」（书架桌子多提示一句点开换款），
                  买过写「换回来」，都没有才显示价格 -->
-            <span v-if="it.current" class="tag">
-            {{ it.shelf || it.table ? '摆着 · 点开换款' : '摆着' }}
+            <span v-if="!bedAvailable(it.id)" class="tag">未加载</span>
+            <span v-else-if="it.current" class="tag">
+            {{ it.shelf || it.table ? '已购 · 点开换款' : '已购' }}
           </span>
-            <span v-else-if="it.owned" class="tag free">换回来</span>
+            <span v-else-if="it.owned" class="tag free">已购</span>
             <span v-else class="price">
               <span class="gem" />
               {{ it.def.price }}
@@ -142,7 +147,7 @@ function pick(slot: FurniSlot, id: FurniId): void {
     <div class="foot">
       <span>买过的家具再换回来不收钱</span>
       <span class="sep">·</span>
-      <span>宝石靠闯关赚，按 Tab 去缠毛线</span>
+      <span>完成委托赚金币 · 关闭面板后按 J 看信</span>
     </div>
   </div>
 </template>
@@ -155,7 +160,10 @@ function pick(slot: FurniSlot, id: FurniId): void {
   left: 50%;
   bottom: 18px;
   transform: translateX(-50%);
-  width: min(780px, calc(100% - 32px));
+  width: min(1020px, calc(100% - 32px));
+  box-sizing: border-box;
+  max-height: calc(100% - 36px);
+  overflow-y: auto;
   background: rgba(253, 247, 234, 0.96);
   border-radius: 20px;
   padding: 13px 18px 11px;
@@ -230,7 +238,7 @@ function pick(slot: FurniSlot, id: FurniId): void {
    minmax(0, 1fr) 防止某一列里长名字把整行撑破 */
 .grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 10px;
   padding: 11px 0 4px;
 }
