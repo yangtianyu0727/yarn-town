@@ -1405,7 +1405,8 @@ export class TownWorld {
     const end = this.laneCurve.getPointAt(1)
     const tree = createBuilding('tree')
     tree.scale.setScalar(1.2)
-    tree.position.set(end.x - 3.1, 0, end.z - 0.2)
+    // 左树再向外让开，避免树冠压进北端弯道的路肩；仍与右树构成两侧收尾。
+    tree.position.set(end.x - 4.6, 0, end.z - 0.2)
     tree.userData.streetProp=true
     this.root.add(tree)
     const tree2 = gardenTree(1)
