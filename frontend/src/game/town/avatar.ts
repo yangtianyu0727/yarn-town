@@ -45,8 +45,6 @@
 import * as THREE from 'three'
 import { characterModel } from './characters'
 import { characterGait } from './characterGait'
-import urlGirl from '@/assets/avatar/girl.glb?url'
-import { makeLoader, readGltf } from './glb-kit'
 import { RUN_SPEED, WALK_SPEED } from './player'
 
 /**
@@ -322,18 +320,7 @@ export class Avatar {
     }
     this.fx.add(this.puffs)
 
-    this.ready = this.build(look).catch((err) => {
-      // 角色是装饰性的：读失败就退回「只有一团影子」，不该让整局游戏挂掉
-      console.warn('[avatar] 模型装载失败', err)
-    })
-  }
-
-  private async build(look?: import('./characters').Look): Promise<void> {
-    const root = look ? await characterModel(look).catch(err => {
-      console.warn('人物加载失败，使用原角色', err)
-      return null
-    }) : null
-    this.attach(root ?? (await readGltf(makeLoader(), urlGirl)).scene)
+    this.ready = characterModel(look ?? {character:'zhen',variant:'A'}).then(root => this.attach(root))
   }
 
   private attach(root: THREE.Group) {
@@ -1046,7 +1033,7 @@ export class Avatar {
       const top = new THREE.Box3().setFromObject(this.body,true).max.y
       tag.position.y = (Number.isFinite(top) ? top - this.group.getWorldPosition(new THREE.Vector3()).y : 1.2) + .1
       this.group.add(tag)
-    })
+    }, () => { if(this.nameTag === tag) this.setOnlineName('') })
   }
 
   setHidden(on: boolean): void {

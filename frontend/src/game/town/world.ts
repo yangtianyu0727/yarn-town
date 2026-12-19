@@ -1,6 +1,6 @@
 import { gardenTree, mountainValley } from './landscape'
 import { buildHamlet, markEntry } from './hamlet'
-import { DISTRICT, GATE } from '../design'
+import { DISTRICT, GATE, HOUSES } from '../design'
 import { workshopSites } from './pasture'
 import { weave, wool, woolEnabled } from './wool'
 /**
@@ -602,6 +602,13 @@ export class TownWorld {
    * 构造顺序就是玩家第一眼看到的顺序：先有天地和门，再有路和房子；
    * 重资源全部异步，先保证站在门口能看见一个完整的院子。
    */
+  verifyModels(): void {
+    if (this.lampLib?.size !== LAMP_ORDER.length || this.flowerLib?.size !== FLOWER_ORDER.length ||
+        this.shelfLib?.size !== SHELF_ORDER.length || this.tableLib?.size !== TABLE_ORDER.length) {
+      throw new Error('街景或家具模型未完整加载')
+    }
+  }
+
   constructor(scene: THREE.Scene) {
     scene.add(this.root, this.interiors)
 
@@ -629,7 +636,7 @@ export class TownWorld {
     // 花坛的 GLB 现在就开下，**不等**房子 —— 它只是「摆」要等房子定位，
     // 下载完全不用等。串在房子后面等于把 4 个文件的往返排到首屏后面，
     // 线上首屏就是这么被拖到十几秒的（loadFlowers 内部有缓存，重复调用无副作用）。
-    void loadFlowers()
+    void loadFlowers().catch(error => console.warn('花坛预加载失败', error))
     this.housesReady = this.buildHouses()
     const hamletReady = this.housesReady.then(() => {
       if (!this.disposed) return buildHamlet(this.root, () => this.disposed, this.solids)
@@ -639,7 +646,12 @@ export class TownWorld {
     // 但门和房子各自的 catch 已经把错误吞掉了（最差是退回兜底模型），所以这里
     // 实际只会在极端情况下 reject —— 外壳那边另外挂了超时兜底，不会卡死遮罩。
     this.coreReady = Promise.all([this.gateReady, this.housesReady, this.bedsReady, hamletReady]).then(
-      () => undefined,
+      ([gate,houses]) => {
+        if (!this.disposed && !gate) throw new Error('花园拱门未完整加载')
+        if (!this.disposed && (houses.length !== HOUSES.length || houses.some(h => !h.tris))) {
+          throw new Error('住宅原模型未完整载入')
+        }
+      },
     )
     // 路灯排在花坛之后：两批模型各 1MB 出头，同时解会把首帧拖长
     this.lampsReady = this.bedsReady.then(() => this.flushLamps())
@@ -648,18 +660,12 @@ export class TownWorld {
     // 抢的是房子的带宽，纯粹是让玩家多等。这里只是把「什么时候发请求」推后，
     // 解包完照样通知房间刷新，逻辑没变。
     const shelvesLoading = this.housesReady.then(() => loadShelves())
-    shelvesLoading.then((lib) => {
-      this.shelfLib = lib
-    })
     this.shelvesReady = shelvesLoading.then((lib) => {
       this.shelfLib = lib
       this.rooms.forEach((r) => r.refreshShelf())
     })
     // 桌子（四款 GLB）同理，排在书架旁边
     const tablesLoading = this.housesReady.then(() => loadTables())
-    tablesLoading.then((lib) => {
-      this.tableLib = lib
-    })
     this.tablesReady = tablesLoading.then((lib) => {
       this.tableLib = lib
       this.rooms.forEach((r) => r.refreshTable())

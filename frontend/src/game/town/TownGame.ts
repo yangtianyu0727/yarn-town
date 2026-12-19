@@ -194,7 +194,7 @@ function easeOutBack(t: number): number {
  * 整个小镇的运行时。一个页面只 new 一个，dispose 之后不能再复用
  * （内部所有异步回调都靠 `disposed` 旗子自检，重建要 new 一个新的）。
  */
-import { furnishNeighbors } from './residents'
+import { furnishNeighbors, prioritizeResident } from './residents'
 export class TownGame {
   private readonly renderer: THREE.WebGLRenderer
   /**
@@ -231,6 +231,11 @@ export class TownGame {
       }
       const avatar=new Avatar(target)
       avatar.setOnlineName(target.name)
+      void avatar.ready.catch(error => {
+        console.warn('访客外观加载失败',error)
+        this.scene.remove(avatar.group,avatar.fx)
+        if(this.visitors.get(id)?.avatar===avatar) this.visitors.delete(id)
+      })
       avatar.group.position.set(target.x,0,target.z)
       avatar.group.rotation.y=target.yaw
       this.scene.add(avatar.group,avatar.fx)
@@ -506,7 +511,7 @@ export class TownGame {
     this.showers=precipitation(this.world.weather,this.world.nightMix)
     this.scene.add(this.showers.points)
     // 外壳靠这个承诺撤首屏遮罩：门、房、花坛都到位才算「能看」
-    this.worldReady = Promise.all([this.world.coreReady, this.avatar.ready, loadBedFrames(aniso)]).then(() => {})
+    const beds = loadBedFrames(aniso)
     // 碰撞盒按来源分五批加：纺车是死的、房子要等异步、门和围栏分开放，
     // 每批单独一个函数，出问题好定位是哪一类挡错了
     this.obstacles=this.world.solids
@@ -515,6 +520,10 @@ export class TownGame {
     this.addGateObstacles()
     this.addFenceObstacles()
     this.farm = new Pasture(this.world.root, this.obstacles)
+    this.worldReady = Promise.all([this.world.coreReady, this.avatar.ready, beds,
+      this.farm.ateliersReady, this.world.lampsReady, this.furnitureReady]).then(() => {
+      if (!this.disposed) this.world.verifyModels()
+    })
     this.resize()
     this.syncFromState(false)
     // 花坛按算法分完款 → 交给 store 落盘（新档才有这一步，老档以存档为准）
@@ -696,13 +705,13 @@ export class TownGame {
       void this.world.shelvesReady.then(() => {
         if (this.disposed) return
         this.refreshRoomBoxes()
-      })
+      }, error => console.warn('家具加载失败', error))
       // 桌子比书架还晚一步：同样要重算 —— 兜底的方桌配椅占地 0.92，
       // 换成书桌只有 0.49 深，不重算的话玩家会撞在一圈空气上
       void this.world.tablesReady.then(() => {
         if (this.disposed) return
         this.refreshRoomBoxes()
-      })
+      }, error => console.warn('家具加载失败', error))
     })
   }
 
@@ -948,6 +957,7 @@ export class TownGame {
     const room = this.world.rooms.get(houseId)
     if (!room) return
 
+    prioritizeResident(room)
     // 通关进度仅限制家具布置，参观随时开放。
 
     this.player.stop()

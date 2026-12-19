@@ -49,7 +49,10 @@ export interface FlowerModel {
 let pending: Promise<Map<FlowerStyle, FlowerModel>> | null = null
 
 export function loadFlowers(): Promise<Map<FlowerStyle, FlowerModel>> {
-  pending ??= buildAll()
+  pending ??= buildAll().catch(error => {
+    pending = null
+    throw error
+  })
   return pending
 }
 

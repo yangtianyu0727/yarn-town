@@ -14,7 +14,13 @@ export function wallTint(color:string) {
   return new T.Color(color).lerp(new T.Color(0xfff5e4),.38)
 }
 
+const pending = new WeakMap<BuiltRoom,()=>Promise<void>>()
+export function prioritizeResident(room:BuiltRoom){
+  void pending.get(room)?.()
+}
+
 export function furnishNeighbors(root:T.Group,rooms:Map<string,BuiltRoom>,life:Life){
+  const queue: BuiltRoom[]=[]
   for(const [i,h] of homes.entries()){
     const room=rooms.get(h.id);if(!room)continue
     const npc=letter(life,h.id), color=life.paint[h.id]??npc?.color??'#f0bf85'
@@ -25,16 +31,25 @@ export function furnishNeighbors(root:T.Group,rooms:Map<string,BuiltRoom>,life:L
       neighbor.rotation.y = Math.PI + .6
       room.group.add(neighbor)
       const pos=neighbor.getWorldPosition(new T.Vector3()), base=room.allBoxes
-      const body={minX:pos.x-.4,maxX:pos.x+.4,minZ:pos.z-.4,maxZ:pos.z+.4,round:true,h:1.28,active:true}
+      const body={minX:pos.x-.4,maxX:pos.x+.4,minZ:pos.z-.4,maxZ:pos.z+.4,round:true,h:1.28,active:false}
       room.allBoxes=()=>[...base(),body]
-      void characterModel(neighborLook(i, life)).then(model => {
-        model.traverse(o => { if (o instanceof T.Mesh) o.castShadow = true })
-        neighbor.add(model)
-      }).catch(error => {
-        body.active=false
-        neighbor.removeFromParent()
-        console.warn('居民模型加载失败', h.id, error)
-      })
+      const look=neighborLook(i, life)
+      const load=async()=>{
+        pending.delete(room)
+        try {
+          const model=await characterModel(look)
+          model.traverse(o => { if (o instanceof T.Mesh) o.castShadow = true })
+          neighbor.add(model)
+          body.active=true
+        } catch(error) {
+          body.active=false
+          pending.set(room,load)
+          console.warn('居民模型加载失败', h.id, error)
+        }
+      }
+      pending.set(room,load)
+      if(h.id===life.active)queue.unshift(room)
+      else queue.push(room)
     }
     room.group.traverse(m=>{if(m instanceof T.Mesh && m.material.name==='resident-wall')m.material.color.copy(wallTint(color))})
     const door=root.getObjectByName(`entry-${h.id}`)?.children[1]
@@ -47,4 +62,12 @@ export function furnishNeighbors(root:T.Group,rooms:Map<string,BuiltRoom>,life:L
     }
     shade.material instanceof T.MeshStandardMaterial && shade.material.color.set(color)
   }
+  // 限制后台并发，进屋时允许目标居民直接插队。
+  async function worker(){
+    while(queue.length){
+      const room=queue.shift()!
+      await pending.get(room)?.()
+    }
+  }
+  return Promise.all([worker(),worker(),worker()])
 }

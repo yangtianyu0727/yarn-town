@@ -12,9 +12,13 @@ const home=ref(store.life.home || homes[0]!.id)
 import HousePreview from '@/components/HousePreview.vue'
 const defaultPaint=colors[0]!
 import CharacterPreview from '@/components/CharacterPreview.vue'
-import { people, variants } from '@/game/town/characters'
+import { people, variants, prepareLook } from '@/game/town/characters'
 const character=ref(Object.keys(people).includes(store.life.character) ? store.life.character : 'zhen')
 const variant=ref(variants.includes(store.life.variant) ? store.life.variant : 'A')
+// 在创建两个预览的 WebGL 上下文前发起当前人物的请求。
+void prepareLook({character:character.value,variant:variant.value}).catch(() => {
+  // 预览组件会使用相同缓存，并负责展示错误。
+})
 const started = ref(false)
 function start(){
   if(!store.life.home){
@@ -65,7 +69,7 @@ function start(){
 .register input,.register select{min-width:0;flex:1;font:inherit;border:1px solid #d9b992;padding:7px;border-radius:10px;background:#fffdf5;color:#57341e}
 button:disabled{opacity:.62;cursor:default}
 .welcome:has(.register){overflow:auto}.invitation:has(.register){position:relative;inset:auto;padding:max(14px,calc(60vh - 248px)) 0 34px}
-.register{box-sizing:border-box;width:min(1020px,96vw);grid-template-columns:.78fr 1.13fr minmax(278px,1fr);align-items:center;gap:18px}
+.register{box-sizing:border-box;width:min(1020px,96vw);grid-template-columns:minmax(0,.78fr) minmax(0,1.13fr) minmax(278px,1fr);align-items:center;gap:18px}
 .looks{display:flex;align-items:center;gap:8px;font-size:14px}
 .looks label{flex:1;position:relative;justify-content:center;border:1px solid #d9b992;border-radius:10px;background:#fffdf5;height:32px;cursor:pointer}
 .looks input{position:absolute;inset:0;opacity:0;cursor:pointer;margin:0}

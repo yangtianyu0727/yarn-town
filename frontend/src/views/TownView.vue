@@ -183,6 +183,8 @@ const toast = ref('')
 const loaded = ref(false)
 /** 遮罩上的那行字：铺地 → 搬房子，让人知道它还在干活，不是卡死 */
 const loadingTip = ref('正在铺地…')
+const canReload = ref(false)
+function reloadTown(){ window.location.reload() }
 
 /** 3D 内核实例。和组件同生共死，卸载时必须 dispose，否则渲染循环会一直空转 */
 let game: TownGame | null = null
@@ -357,13 +359,14 @@ onMounted(() => {
   // 现在宁可让遮罩多停两秒，也不给一个残缺的首屏。
   //
   // 两个定时器都是兜底：0.9s 后把文案换成「正在搬房子」（免得久等以为卡死），
-  // 20s 无论如何都撤遮罩（弱网也不能把人锁在里面，房子到了会自己补上）。
+  // 20s 后允许重试，但不提前进入缺少房屋和碰撞的街区。
   bootTimers.push(
     window.setTimeout(() => {
       loadingTip.value = '正在把房子搬进小镇…'
     }, 900),
     window.setTimeout(() => {
-      loaded.value = true
+      loadingTip.value = '小镇还在加载，可以继续等待或重新加载。'
+      canReload.value = true
     }, 20000),
   )
   game.setDaylight(store.life.minute,store.life.weather)
@@ -371,15 +374,18 @@ onMounted(() => {
   dayTimer=window.setInterval(tickDay,150)
   game.worldReady.then(
     () => {
+      bootTimers.forEach(t => window.clearTimeout(t))
       game?.personalize(store.life)
       updateLayout()
       if(game)void game.furnitureReady.then(updateLayout)
       game?.travelTo(store.life.home)
       loaded.value = true
     },
-    () => {
-      // 真挂了也得让人进镇：场景里还有地面、栅栏、植被和兜底牌坊
-      loaded.value = true
+    (error) => {
+      bootTimers.forEach(t => window.clearTimeout(t))
+      console.error('小镇加载失败', error)
+      loadingTip.value = '小镇资源未能完整加载，请重试。'
+      canReload.value = true
     },
   )
   window.addEventListener('keydown', onKeyDown)
@@ -936,7 +942,10 @@ function pickStyle(style: PickStyle): void {
     <LevelOverlay v-if="inLevel" @woven="completeLevel" @exit="closeLevel" />
 
     <!-- 首屏就绪前的遮罩。纯色底 + 一句进度，防止先看到空舞台 -->
-    <div v-if="!loaded" class="loading">{{ loadingTip }}</div>
+    <div v-if="!loaded" class="loading" role="status" style="z-index:100;align-content:center;gap:16px;pointer-events:auto">
+      {{ loadingTip }}
+      <button v-if="canReload" type="button" @click="reloadTown">重新加载</button>
+    </div>
   </div>
 </template>
 
