@@ -29,6 +29,7 @@ import { loadBedFrames } from './bedframes'
 import { setTableAnisotropy } from './tables'
 import { Player, hitT, type AABB } from './player'
 import { Avatar } from './avatar'
+import type { Pose } from './online'
 import { Pasture } from './pasture'
 import { ColorGrade } from './post'
 import { ROOM, type BuiltRoom } from './rooms'
@@ -205,6 +206,44 @@ export class TownGame {
   private readonly camera: THREE.PerspectiveCamera
   private readonly world: TownWorld
   private readonly player = new Player()
+  private readonly visitors = new Map<string,{avatar:Avatar;target:Pose}>()
+
+  onlinePose(look:import('./characters').Look,name:string):Pose {
+    const {x,z}=this.player.position
+    return {x,z,yaw:this.player.facing,speed:this.paused?0:this.player.speed,
+      place:this.inside?.def.id??'',character:look.character,variant:look.variant,name:name.slice(0,24)}
+  }
+
+  syncVisitors(poses:Map<string,Pose>){
+    for(const [id,{avatar}] of this.visitors)if(!poses.has(id)){
+      this.scene.remove(avatar.group,avatar.fx)
+      this.visitors.delete(id)
+    }
+    for(const [id,target] of poses){
+      const old=this.visitors.get(id)
+      if(old){old.target=target;continue}
+      const avatar=new Avatar(target)
+      avatar.group.position.set(target.x,0,target.z)
+      avatar.group.rotation.y=target.yaw
+      this.scene.add(avatar.group,avatar.fx)
+      this.visitors.set(id,{avatar,target})
+    }
+  }
+
+  private updateVisitors(dt:number){
+    for(const {avatar,target:p} of this.visitors.values()){
+      const visible=p.place===(this.inside?.def.id??'')
+      avatar.setHidden(!visible)
+      avatar.fx.visible=visible
+      if(!visible)continue
+      const {position,rotation}=avatar.group
+      const k=Math.hypot(p.x-position.x,p.z-position.z)>2?1:1-Math.exp(-15*dt)
+      position.set(position.x+(p.x-position.x)*k,this.inside?ROOM.floorY:0,position.z+(p.z-position.z)*k)
+      const angle=p.yaw-rotation.y
+      rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*k
+      avatar.update(dt,p.speed)
+    }
+  }
   /**
    * 玩家角色。第一人称时整只藏起来（相机就在它脑袋里），
    * 第三人称和俯瞰时站在地上 —— 俯瞰能看到一个小人在院子里，画面更有生气。
@@ -1388,6 +1427,7 @@ export class TownGame {
       this.shadowDirty = false
       this.renderer.shadowMap.needsUpdate = true
     }
+    if(this.visitors.size)this.updateVisitors(dt)
     this.post.render(this.scene, this.camera)
   }
 

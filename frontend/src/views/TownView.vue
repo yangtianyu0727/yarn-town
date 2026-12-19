@@ -18,6 +18,7 @@
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { TownGame, type CameraMode } from '@/game/town/TownGame'
+import OnlineRoom from './OnlineRoom.vue'
 import { useGame } from '@/stores/useGame'
 import {
   BUILDINGS,
@@ -185,6 +186,7 @@ const loadingTip = ref('正在铺地…')
 
 /** 3D 内核实例。和组件同生共死，卸载时必须 dispose，否则渲染循环会一直空转 */
 let game: TownGame | null = null
+const activeTown = () => game
 function currentFarm(){return game!.farm}
 function ownRoom(){return game!.currentRoom!}
 function updateLayout(){if(store.life.layout)game?.applyLayout(store.life.home,store.life.layout)}
@@ -802,6 +804,7 @@ function pickStyle(style: PickStyle): void {
 
       <!-- 返回自宅与居民来信 -->
       <div class="hudRight">
+        <OnlineRoom v-if="loaded && activeTown()" v-show="!inLevel && !working && !decorPick && mode !== 'god'" :game="activeTown()!" :look="store.life" />
         <button v-if="!inLevel" class="skySwitch" :class="{ dark: night }" title="切换今日天气" aria-haspopup="dialog" @click="openWeather">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
             <path v-if="night" d="M20.8 15.3A9.4 9.4 0 018.7 3.2a9.5 9.5 0 1012.1 12.1Z"/>
