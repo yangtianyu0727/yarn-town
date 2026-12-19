@@ -8,6 +8,8 @@ import { markEntry, previewShell } from '@/game/town/hamlet'
 const props = defineProps<{ home:string; color:string }>()
 const canvas = ref<HTMLCanvasElement>()
 const status = ref('正在布置小屋…')
+const ready = ref(false)
+const contextLost = ref(false)
 const scene = new T.Scene(), camera = new T.OrthographicCamera(-5,5,5,-5,.01,100)
 const sun = new T.DirectionalLight(0xffedd3,2.1)
 sun.position.set(-4,7,5)
@@ -19,26 +21,42 @@ scene.add(shade,entry)
 let renderer:T.WebGLRenderer | undefined, observer:ResizeObserver | undefined
 let version=0, model:T.Group | undefined, span=8, center=3, angle=.27
 let door:T.Mesh | undefined
-function draw(){
-  if(!renderer || !model) return
+function draw():boolean{
+  if(!renderer || !model || contextLost.value) return false
   const {clientWidth:w,clientHeight:h}=renderer.domElement
-  if(!w||!h)return
-  renderer.setSize(w,h,false)
-  const extent=span/2*Math.max(1,h/w)
-  camera.top=extent;camera.bottom=-extent;camera.right=extent*w/h;camera.left=-camera.right
-  camera.position.set(32*Math.sin(angle),center+8,32*Math.cos(angle))
-  camera.lookAt(0,center,0);camera.updateProjectionMatrix()
-  trim.color.set(props.color)
-  if(door && door.material instanceof T.MeshStandardMaterial)door.material.color.copy(trim.color)
-  renderer.render(scene,camera)
+  if(!w||!h)return false
+  try{
+    renderer.setSize(w,h,false)
+    const extent=span/2*Math.max(1,h/w)
+    camera.top=extent;camera.bottom=-extent;camera.right=extent*w/h;camera.left=-camera.right
+    camera.position.set(32*Math.sin(angle),center+8,32*Math.cos(angle))
+    camera.lookAt(0,center,0);camera.updateProjectionMatrix()
+    trim.color.set(props.color)
+    if(door && door.material instanceof T.MeshStandardMaterial)door.material.color.copy(trim.color)
+    renderer.render(scene,camera)
+    ready.value=true
+    status.value=''
+    return true
+  }catch{
+    ready.value=false
+    status.value='预览暂不可用，请重试'
+    return false
+  }
 }
 function clearEntry(){
-  entry.traverse(m=>{if(m instanceof T.Mesh){m.geometry.dispose();m.material.dispose()}})
+  entry.traverse(m=>{
+    if(m instanceof T.Mesh){
+      m.geometry.dispose()
+      if(Array.isArray(m.material))m.material.forEach(material=>material.dispose())
+      else m.material.dispose()
+    }
+  })
   entry.clear();door=undefined
 }
 async function change(){
   const current=++version, id=props.home, def=HOUSE_BY_ID[id]!
   status.value='正在布置小屋…'
+  ready.value=false
   try {
     const district = DISTRICT.find(h=>h.id===id)
     let shell:T.Group, depth=district ? (def.rotY===0 ? district.hz : district.hx) : 0
@@ -63,34 +81,66 @@ async function change(){
     center=north?2.55:size.y*.49
     span=north?7.4:Math.max(size.y+.27*size.z,size.x+.27*size.z,5)*1.09
     angle=north ? .08 : .27
-    draw();status.value=''
-  }catch{if(current===version)status.value='暂时无法显示小屋，请重新选择'}
+    draw()
+  }catch{if(current===version){ready.value=false;status.value='暂时无法显示小屋，请重试'}}
 }
 function rotate(e:PointerEvent){
   if(canvas.value?.hasPointerCapture(e.pointerId)){
     angle+=e.movementX*.012;draw()
   }
 }
+function onContextLost(e:Event){
+  e.preventDefault()
+  contextLost.value=true
+  ready.value=false
+  status.value='预览暂不可用，正在恢复…'
+}
+function onContextRestored(){
+  contextLost.value=false
+  if(!draw())status.value='预览暂不可用，请重试'
+}
+function onVisibility(){if(!document.hidden)draw()}
+function initializeRenderer(){
+  const element=canvas.value!
+  renderer=new T.WebGLRenderer({canvas:element,antialias:true,alpha:true})
+  renderer.setPixelRatio(Math.min(devicePixelRatio,2))
+  observer=new ResizeObserver(draw)
+  observer.observe(element)
+  element.addEventListener('webglcontextlost',onContextLost)
+  element.addEventListener('webglcontextrestored',onContextRestored)
+  document.addEventListener('visibilitychange',onVisibility)
+}
+async function retry(){
+  try{
+    if(!renderer)initializeRenderer()
+    await change()
+  }catch{
+    status.value='当前设备无法显示三维预览，请重试'
+  }
+}
 onMounted(()=>{
   try{
-    renderer=new T.WebGLRenderer({canvas:canvas.value,antialias:true,alpha:true})
-    renderer.setPixelRatio(Math.min(devicePixelRatio,2))
-    observer=new ResizeObserver(draw);observer.observe(canvas.value!)
+    initializeRenderer()
     void change()
-  }catch{status.value='当前设备无法显示三维预览'}
+  }catch{status.value='当前设备无法显示三维预览，请重试'}
 })
 watch(()=>props.home,change)
 watch(()=>props.color,draw)
 onBeforeUnmount(()=>{
-  version++;observer?.disconnect();clearEntry();shade.geometry.dispose();trim.dispose()
+  version++
+  observer?.disconnect()
+  document.removeEventListener('visibilitychange',onVisibility)
+  canvas.value?.removeEventListener('webglcontextlost',onContextLost)
+  canvas.value?.removeEventListener('webglcontextrestored',onContextRestored)
+  clearEntry();shade.geometry.dispose();trim.dispose()
   renderer?.dispose();renderer?.forceContextLoss()
 })
 </script>
 <template>
   <figure>
     <div class="stage">
-      <canvas ref="canvas" :data-home="status?'':home" :aria-label="HOUSE_BY_ID[home]?.name+'三维预览'" :style="{opacity:status?0:1}" @pointerdown="canvas?.setPointerCapture($event.pointerId)" @pointermove="rotate" />
-      <span v-if="status">{{status}}<button v-if="renderer && status.includes('重新选择')" type="button" @click="change">重试</button></span>
+      <canvas ref="canvas" :data-home="ready?home:''" :aria-label="HOUSE_BY_ID[home]?.name+'三维预览'" :style="{opacity:ready?1:0}" @pointerdown="canvas?.setPointerCapture($event.pointerId)" @pointermove="rotate" />
+      <span v-if="status">{{status}}<button v-if="status.includes('重试')" type="button" @click="retry">重试</button></span>
     </div>
     <figcaption><strong>{{HOUSE_BY_ID[home]?.name}}</strong><small>左右拖动旋转</small></figcaption>
   </figure>
