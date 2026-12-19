@@ -271,6 +271,8 @@ export class Avatar {
   private readonly tPuffPos = new THREE.Vector3()
 
   private gait?: ReturnType<typeof characterGait>
+  /** 睡眠过渡时复用的骨骼基准；每帧先由步态复位，再叠加坐下 / 躺下姿势。 */
+  private sleepPelvisY = 0
 
   constructor(look?: import('./characters').Look) {
     this.group.name = 'avatar'
@@ -365,6 +367,7 @@ export class Avatar {
     })
     this.body.add(root)
     this.model = root
+    this.sleepPelvisY = this.bones.get('Pelvis')?.position.y ?? 0
     if (this.bones.has('ThighL')) {
       this.gait = characterGait(root)
       this.stepReach = this.gait.reach
@@ -701,6 +704,32 @@ export class Avatar {
     }
 
     this.updateEffects(dt)
+  }
+
+  /**
+   * 睡觉不是把整个人直接旋转九十度，而是先坐下、再向床面躺倒。
+   * `t` 是整段动作的 0~1 进度；步态 update 已在本帧先写回站立基准。
+   */
+  setSleepPose(t: number): void {
+    const p = THREE.MathUtils.clamp(t, 0, 1)
+    const sit = THREE.MathUtils.smoothstep(p, 0, .42)
+    const recline = THREE.MathUtils.smoothstep(p, .34, 1)
+    const pelvis = this.bones.get('Pelvis')
+    const torso = this.bones.get('Torso')
+    const head = this.bones.get('Head')
+    if (pelvis) pelvis.position.y = this.sleepPelvisY - .075 * sit
+    if (torso) torso.rotation.x -= .28 * sit + .72 * recline
+    if (head) head.rotation.x -= .12 * sit + .22 * recline
+
+    // 坐下时膝盖先收起来；进入躺姿后逐渐放松，避免腿像一根木棍被拖平。
+    for (const side of ['L', 'R'] as const) {
+      const thigh = this.bones.get(`Thigh${side}`)
+      const knee = this.bones.get(`Knee${side}`)
+      const foot = this.bones.get(`Foot${side}`)
+      if (thigh) thigh.rotation.x += .62 * sit - .18 * recline
+      if (knee) knee.rotation.x -= 1.28 * sit * (1 - .25 * recline)
+      if (foot) foot.rotation.x += .58 * sit - .18 * recline
+    }
   }
 
   private updateEffects(dt: number): void {

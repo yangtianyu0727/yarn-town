@@ -341,19 +341,23 @@ export class TownGame {
     const rest=this.rest!
     const {pose}=rest
     rest.elapsed+=dt
-    const t=THREE.MathUtils.smoothstep(rest.elapsed,0,.85)
+    // 先在原地坐下，再把重心移到床上躺平；不再从站姿直接旋转成水平。
+    const sitT=THREE.MathUtils.smoothstep(rest.elapsed,0,.72)
+    const lieT=THREE.MathUtils.smoothstep(rest.elapsed,.58,1.48)
     const a=this.avatar
     a.setHidden(false)
     a.setFade(1)
     a.group.position.copy(this.player.position)
     a.group.rotation.set(0,this.player.facing,0)
     a.update(dt,0)
+    a.setSleepPose(sitT)
     a.hideSleepShadow()
-    a.group.position.lerp(pose.feet,t)
-    a.group.position.y+=.29*Math.sin(Math.PI*t)+.009*t*Math.sin(4*rest.elapsed)
-    a.group.quaternion.slerp(pose.rotation,t)
-    this.camera.position.lerp(pose.camera,t)
-    this.camera.quaternion.slerp(pose.view,t)
+    a.group.position.lerp(pose.feet,lieT)
+    a.group.position.y+=.11*Math.sin(Math.PI*lieT)+.009*lieT*Math.sin(4*rest.elapsed)
+    a.group.quaternion.slerp(pose.rotation,lieT)
+    const cameraT=THREE.MathUtils.smoothstep(rest.elapsed,0,1.48)
+    this.camera.position.lerp(pose.camera,cameraT)
+    this.camera.quaternion.slerp(pose.view,cameraT)
     if(rest.elapsed>=3.6){
       a.group.rotation.set(0,this.player.facing,0)
       a.group.position.copy(this.player.position)
