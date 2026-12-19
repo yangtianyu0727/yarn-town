@@ -139,6 +139,7 @@ export function buildGroundPatches(root: THREE.Object3D): void {
 export function buildRocks(root: THREE.Object3D): void {
   const rng = makeRng(778211)
   const geo = new THREE.IcosahedronGeometry(0.34, 1)
+  geo.name = 'solid-rocks'
   const material = new THREE.MeshStandardMaterial({
     roughness: 1,
     metalness: 0,

@@ -21,7 +21,8 @@
  *     完整推导见 avatar.ts 文件头那几个常量
  */
 import * as THREE from 'three'
-import { GATE, SPAWN, TOWN } from '../design'
+import { SPAWN } from '../design'
+import { clearAt, unstick } from './collision'
 
 /**
  * 走路 / 小跑的速度（米/秒）。
@@ -80,6 +81,11 @@ function resolveBox(p: THREE.Vector3, b: AABB, r: number): void {
     p.z = distance ? z + dz * radius / distance : z
     return
   }
+  // 角色是圆柱，贴着物件的角走时沿圆弧滑动。
+  const cx=THREE.MathUtils.clamp(p.x,b.minX,b.maxX), cz=THREE.MathUtils.clamp(p.z,b.minZ,b.maxZ)
+  const dx=p.x-cx,dz=p.z-cz,d=Math.hypot(dx,dz)
+  if(d>=r)return
+  if(d>0){p.x=cx+r*dx/d;p.z=cz+r*dz/d;return}
   const dl = p.x - minX
   const dr = maxX - p.x
   const dn = p.z - minZ
@@ -102,7 +108,7 @@ function resolveBox(p: THREE.Vector3, b: AABB, r: number): void {
  *     糊住半个屏幕，所以到这个距离之前先把角色淡掉。
  */
 const TARGET_Y = 1.05
-const CAM_MIN = 1.1
+const CAM_MIN = .05
 /** 相机与墙之间留的空隙，避免近裁剪面切进墙里 */
 const CAM_PAD = 0.3
 /** lookAt 的上方向：第三人称也永远以 +Y 为上，提出来避免每帧 new */
@@ -114,7 +120,7 @@ const UP_Y = new THREE.Vector3(0, 1, 0)
  * 标准 slab 法：分别算线段在两轴上的进入/离开参数，取交集。
  * 只在 XZ 平面算 —— 镇子是平的，相机不会高过屋檐，也就不用管 Y。
  */
-function hitT(ax: number, az: number, bx: number, bz: number, b: AABB, pad: number): number {
+export function hitT(ax: number, az: number, bx: number, bz: number, b: AABB, pad: number): number {
   const minX = b.minX - pad
   const maxX = b.maxX + pad
   const minZ = b.minZ - pad
@@ -253,33 +259,24 @@ export class Player {
     if (this.velocity.lengthSq() < 0.0004) this.velocity.set(0, 0, 0)
 
     // 先在暂存向量上算新位置，全部处理完再一次性写回 —— 中途失败不会污染 position
-    const next = this.next.copy(this.position).addScaledVector(this.velocity, dt)
-    // 世界边界：北东西三面就是院墙，南面留一段院外的土路可以站人
-    next.z = Math.max(TOWN.north, Math.min(GATE.outsideZ, next.z))
-    const limit = next.z > TOWN.halfZ + 0.5 ? TOWN.halfX : TOWN.outerX
-    next.x = Math.max(-limit, Math.min(limit, next.x))
-    // 顺序不能反：先夹边界再推盒子。反过来贴着围墙的盒子会把人推出墙外，
-    // 下一帧又被边界夹回来，来回抽搐
-    // 两个障碍相邻时，后一个可能把人挤回前一个。只在接触时复查。
-    for (let pass = 0; pass < 6; pass++) {
-      const x = next.x, z = next.z
-      for (const b of obstacles) {
-        if (b.active !== false) resolveBox(next, b, this.radius)
+    const next=this.next, p=this.position, r=this.radius
+    unstick(p,r,obstacles)
+    const steps=Math.max(1,Math.ceil(this.velocity.length()*dt/.09))
+    for(let i=0;i<steps;i++){
+      next.copy(p).addScaledVector(this.velocity,dt/steps)
+      for(let pass=0;pass<4;pass++){
+        const x=next.x,z=next.z
+        for(const b of obstacles)if(b.active!==false)resolveBox(next,b,r)
+        if(Math.abs(x-next.x)+Math.abs(z-next.z)<1e-7)break
       }
-      if (Math.abs(next.x - x) + Math.abs(next.z - z) < 1e-7) break
-    }
-    // 极窄缝隙里推开不收敛时，保留进入缝隙前的安全位置。
-    for (const b of obstacles) {
-      if (!b.round) continue
-      const x = (b.minX + b.maxX) / 2, z = (b.minZ + b.maxZ) / 2
-      const limit = (b.maxX - x + this.radius - 1e-6) ** 2
-      if ((next.x - x) ** 2 + (next.z - z) ** 2 < limit &&
-          (this.position.x - x) ** 2 + (this.position.z - z) ** 2 >= limit) {
-        next.copy(this.position)
-        break
+      // 多个物件夹角挤压不收敛时，不允许跨越障碍，尝试单轴滑动。
+      if(next.distanceToSquared(p)<.011 && clearAt(next.x,next.z,r,obstacles))p.copy(next)
+      else {
+        const x=p.x+this.velocity.x*dt/steps,z=p.z+this.velocity.z*dt/steps
+        if(clearAt(x,p.z,r,obstacles))p.x=x
+        if(clearAt(p.x,z,r,obstacles))p.z=z
       }
     }
-    this.position.copy(next)
 
     // 角色朝向：朝移动方向平滑转过去（最短弧）。
     // 停下时保持上一次的朝向 —— 站着不动却自己转身会像在漂移。
@@ -364,9 +361,9 @@ export class Player {
     // 遮挡只算 XZ：镇子是平的，相机不会被门槛挡；低于相机的盒子（花坛）也不算
     let tHit = 1
     for (const b of boxes) {
-      if (b.active === false || (b.h !== undefined && b.h < camY)) continue
+      if (b.active === false || (b.h !== undefined && b.h < Math.min(ty,camY)-.12)) continue
       const t = hitT(tx, tz, wantX, wantZ, b, CAM_PAD)
-      if (t < tHit) tHit = t
+      if (t < tHit && (b.h===undefined || b.h>=Math.min(camY,ty+offY*t)-.12)) tHit = t
     }
     const tGoal = tHit < 1 ? Math.max(CAM_MIN / dist, tHit - CAM_PAD / dist) : 1
 
@@ -374,6 +371,7 @@ export class Player {
       const k = 1 - Math.exp(-(tGoal < this.camT ? 30 : 8) * dt)
       this.camT += (tGoal - this.camT) * k
     }
+    this.camT=Math.min(this.camT,tGoal)
     const t = this.camT
 
     // 被压得越近，相机抬得越高：贴墙时从角色头顶斜后上方看过去，

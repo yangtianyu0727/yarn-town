@@ -16,6 +16,7 @@ import { lcg } from './rng'
 import type { FurniId, FurniSlot, HouseDef, ShelfStyle, TableStyle } from '../design'
 import { FURNI, SLOT_ORDER } from '../design'
 import { createFurni, type FurniPalette } from './furniture'
+import { bounds } from './collision'
 import { instantiateShelf, type ShelfModel } from './shelves'
 import { instantiateTable, type TableModel } from './tables'
 import type { AABB } from './player'
@@ -602,6 +603,8 @@ export function buildRoom(
     wallBox(0, d / 2 + wall / 2, w / 2 + wall, wall / 2),
   ]
 
+  // 护墙板和踢脚线向室内突出，按实际厚度补齐。
+  for(const b of boxes){b.minX-=dt+kt;b.maxX+=dt+kt;b.minZ-=dt+kt;b.maxZ+=dt+kt}
   const doorLocal = toWorld(0, d / 2)
   // 进屋落点：门内 1.9m，接近房间正中。原来站在门内 1.1m（刚跨进门），
   // 第三人称的固定机位挂着门墙看进去，角色正好在镜头脚下 —— 挪到中间才有构图
@@ -650,7 +653,7 @@ export function buildRoom(
         holder.add(inst.group)
         furni.set(slot, id)
         shelfNow = style
-        writeBox(slot, inst.halfX, inst.halfZ, backZ)
+        writeBox(slot)
         return
       }
     }
@@ -668,38 +671,18 @@ export function buildRoom(
         holder.add(inst.group)
         furni.set(slot, id)
         tableNow = style
-        writeBox(slot, inst.halfX, inst.halfZ, backZ)
+        writeBox(slot)
         return
       }
     }
 
     holder.add(createFurni(id, palette))
     furni.set(slot, id)
-    if (fd.hw <= 0 || fd.hd <= 0) return
-    writeBox(slot, fd.hw, fd.hd, 0)
+    if (fd.slot !== 'floor') writeBox(slot)
   }
 
-  /**
-   * 算这个位的碰撞盒（世界坐标）。
-   *
-   * `hw/hd` 是**本地**的半宽 / 半深，`oz` 是本地 Z 上的偏移（书架要贴墙，
-   * 中心被推到了锚点前面）。位子本身转了 `a.rot`，房间又整体转了 `def.rotY`，
-   * 两层都要投过去，不然斜着摆的屋角家具会有一圈撞不到的空气墙。
-   */
-  const writeBox = (slot: FurniSlot, hw: number, hd: number, oz: number): void => {
-    const a = SLOT_ANCHOR[slot]
-    const p = toWorld(a.x, a.z + oz)
-    const ex = hw * Math.abs(Math.cos(a.rot)) + hd * Math.abs(Math.sin(a.rot))
-    const ez = hw * Math.abs(Math.sin(a.rot)) + hd * Math.abs(Math.cos(a.rot))
-    const wx = ex * absC + ez * absS
-    const wz = ex * absS + ez * absC
-    furniBoxes.set(slot, {
-      minX: p.x - wx,
-      maxX: p.x + wx,
-      minZ: p.z - wz,
-      maxZ: p.z + wz,
-    })
-  }
+  // 连同锚点旋转、书架贴墙偏移和房间朝向一并实测。
+  const writeBox = (slot:FurniSlot) => furniBoxes.set(slot,bounds(holders.get(slot)!))
 
   const loose = new THREE.Group()
   loose.name='placed-items'
@@ -731,9 +714,7 @@ export function buildRoom(
       obj.position.set(pos.x,floorY,pos.z);obj.rotation.y=pos.turn*Math.PI/2
       loose.add(obj)
       if(FURNI[id].slot==='floor')continue
-      obj.updateWorldMatrix(true,true)
-      const {min,max}=new THREE.Box3().setFromObject(obj,true)
-      placed.push({minX:min.x,maxX:max.x,minZ:min.z,maxZ:max.z})
+      placed.push(bounds(obj))
     }
   }
   const refreshShelf = (): void => {

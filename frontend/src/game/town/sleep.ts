@@ -37,9 +37,12 @@ export function sleepPose(room:BuiltRoom, target:T.Object3D|'mat'){
   center.y=(ray.intersectObject(bed,true)[0]?.point.y ?? .55)+.21
   const rotation=new T.Quaternion().setFromEuler(new T.Euler(Math.PI/2,yaw+Math.PI,0,'YXZ'))
   const feet=center.clone().add(new T.Vector3(0,-.58,0).applyQuaternion(rotation))
-  const camera=room.group.worldToLocal(center.clone())
-  camera.set(camera.x*.68,2.43,Math.min(1.86,camera.z+.65))
-  room.group.localToWorld(camera)
-  const view=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(camera,center,new T.Vector3(0,1,0)))
-  return {feet,rotation,camera,view,dispose(){mat?.removeFromParent();mat?.geometry.dispose();mat?.material.dispose()}}
+  // 从床的长边拍后仰，选靠房间中央的一侧，避免贴墙和沿床轴看不到动作。
+  const side=new T.Vector3(Math.cos(yaw),0,-Math.sin(yaw))
+  if(room.group.position.clone().sub(center).dot(side)<0)side.negate()
+  const camera=center.clone().addScaledVector(side,1.65)
+  camera.y=Math.min(ROOM.h-.24,center.y+1.08)
+  const focus=center.clone().setY(center.y+.24)
+  const view=new T.Quaternion().setFromRotationMatrix(new T.Matrix4().lookAt(camera,focus,new T.Vector3(0,1,0)))
+  return {feet,rotation,camera,view,yaw:yaw+Math.PI,dispose(){mat?.removeFromParent();mat?.geometry.dispose();mat?.material.dispose()}}
 }

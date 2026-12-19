@@ -271,6 +271,7 @@ export class Avatar {
   private readonly tPuffPos = new THREE.Vector3()
 
   private gait?: ReturnType<typeof characterGait>
+  private readonly hipOffset = new THREE.Vector3(0, .32, 0)
 
   constructor(look?: import('./characters').Look) {
     this.group.name = 'avatar'
@@ -365,6 +366,8 @@ export class Avatar {
     })
     this.body.add(root)
     this.model = root
+    const hip = this.bones.get('Pelvis')
+    if (hip) this.hipOffset.copy(hip.position).multiply(root.scale)
     if (this.bones.has('ThighL')) {
       this.gait = characterGait(root)
       this.stepReach = this.gait.reach
@@ -701,6 +704,41 @@ export class Avatar {
     }
 
     this.updateEffects(dt)
+  }
+
+  /** 每帧接在步态复位后。以髋而非鞋底为轴，坐稳后不再横移。 */
+  setSleepPose(t: number, facing: number, pose: ReturnType<typeof import('./sleep').sleepPose>): void {
+    const ease = (start:number,end:number) => THREE.MathUtils.smoothstep(t,start,end)
+    const sit = ease(.18,.93), move = ease(.12,.95), lie = ease(1.1,2.2)
+    const turn = pose.yaw - facing
+    const yaw = facing + Math.atan2(Math.sin(turn),Math.cos(turn)) * ease(0,.78)
+    const pitch = Math.PI / 2 * lie
+    const hip = this.hipOffset, anchor = this.tAxis.copy(hip).applyAxisAngle(UP,facing).add(this.group.position)
+    const end = this.forward.copy(hip).applyQuaternion(pose.rotation).add(pose.feet)
+    // 床比短腿角色的髋高：先撑起身体，越过床沿后再落座。睡垫则直接下蹲。
+    const rise = Math.max(0,end.y-anchor.y)
+    anchor.lerp(end,move)
+    anchor.y += rise*(ease(.05,.61)-move) + .08*Math.sin(Math.PI*move) - .065*sit*(1-lie)
+    this.group.rotation.set(pitch,yaw,0,'YXZ')
+    this.group.position.copy(anchor).sub(this.forward.copy(hip).applyQuaternion(this.group.quaternion))
+
+    const brace = sit*(1-lie), curl = Math.sin(Math.PI*lie)
+    const torso = this.bones.get('Torso'), head = this.bones.get('Head')
+    if (torso) torso.rotation.x -= .12*brace + .09*curl
+    if (head) head.rotation.x += .06*brace - .21*curl - .045*lie
+    for (const side of ['L','R'] as const) {
+      const thigh = this.bones.get(`Thigh${side}`), knee = this.bones.get(`Knee${side}`)
+      const foot = this.bones.get(`Foot${side}`), arm = this.bones.get(`Arm${side}`)
+      const elbow = this.bones.get(`Elbow${side}`)
+      const lift = ease(.55,side==='L'?1.45:1.6)
+      const stretch = ease(1.18,side==='L'?2.04:2.17)
+      // 大腿保持朝床尾，骨盆后转多少就抵消多少；两脚先后落下。
+      if (thigh) thigh.rotation.x += 1.52*sit + .48*(lift-stretch) - pitch + .15*stretch
+      if (knee) knee.rotation.x -= 1.25*sit - .43*lift - .64*stretch
+      if (foot) foot.rotation.x += .12*brace - .09*lie
+      if (arm) arm.rotation.x += -.42*brace + .18*lie + .19*curl
+      if (elbow) elbow.rotation.x += .23*brace + .38*lie
+    }
   }
 
   private updateEffects(dt: number): void {
