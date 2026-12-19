@@ -101,12 +101,26 @@ export function loadHouses(): Promise<LoadedHouse[]> {
  *
  * 每栋各自 try/catch：一栋挂了只影响自己，不会把整批 Promise.all 打穿。
  */
+const templates = new Map<string, Promise<LoadedHouse>>()
+export function loadHouse(id:string): Promise<LoadedHouse> {
+  const def = HOUSES.find(h => h.id === id)
+  if (!def) throw new Error(`未知住宅 ${id}`)
+  let job = templates.get(id)
+  if (!job) {
+    job = build(makeLoader(), def).catch(error => {
+      templates.delete(id)
+      throw error
+    })
+    templates.set(id, job)
+  }
+  return job
+}
+
 async function buildAll(): Promise<LoadedHouse[]> {
-  const loader = makeLoader()
   return Promise.all(
     HOUSES.map(async (def) => {
       try {
-        return await build(loader, def)
+        return await loadHouse(def.id)
       } catch (err) {
         // 一栋挂了也要保住另外五栋 —— 整批 catch 会把整个镇子清空
         console.error(`[houses] ${def.id} ${def.name} 加载失败，先拿简易小屋顶上`, err)

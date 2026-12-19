@@ -12,9 +12,13 @@ const home=ref(store.life.home || homes[0]!.id)
 import HousePreview from '@/components/HousePreview.vue'
 const defaultPaint=colors[0]!
 import CharacterPreview from '@/components/CharacterPreview.vue'
-import { people, variants } from '@/game/town/characters'
+import { people, variants, prepareLook } from '@/game/town/characters'
 const character=ref(Object.keys(people).includes(store.life.character) ? store.life.character : 'zhen')
 const variant=ref(variants.includes(store.life.variant) ? store.life.variant : 'A')
+// 在创建两个预览的 WebGL 上下文前发起当前人物的请求。
+void prepareLook({character:character.value,variant:variant.value}).catch(() => {
+  // 预览组件会使用相同缓存，并负责展示错误。
+})
 const started = ref(false)
 function start(){
   if(!store.life.home){

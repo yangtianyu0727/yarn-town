@@ -35,9 +35,23 @@ function fit(scene:T.Group, width:number, height?:number, depth?:number) {
   return pivot
 }
 
+// 同一街景只解析一次，预览和镇内各自持有独立变换。
+const shells = new Map<string,Promise<T.Group>>()
+async function streetModel(url:string, width:number) {
+  let template = shells.get(url)
+  if (!template) {
+    template = readGltf(makeLoader(), url).then(g => fit(g.scene, width)).catch(error => {
+      shells.delete(url)
+      throw error
+    })
+    shells.set(url, template)
+  }
+  return (await template).clone(true)
+}
+
 export async function previewShell(id:string) {
   const spec = row.find(r => r[1] === (id.startsWith('north') ? 185 : Number(id.slice(1))))!
-  const house = fit((await readGltf(makeLoader(),spec[0])).scene,spec[2])
+  const house = await streetModel(spec[0],spec[2])
   if (spec[1] === 185) {
     const h = DISTRICT.find(d => d.id === id)!
     house.rotation.y = spec[3]
@@ -47,12 +61,10 @@ export async function previewShell(id:string) {
 }
 
 export function buildHamlet(root:T.Group, disposed:()=>boolean, solids:AABB[]) {
-  const loader = makeLoader()
   return Promise.all(row.map(async ([url,id,width,yaw]) => {
     const {x,z} = id === 185 ? {x:0,z:-28.5} : DISTRICT.find(d => d.id === `m${id}`)!
-    const {scene} = await readGltf(loader,url)
+    const house = await streetModel(url,width)
     if (disposed()) return
-    const house = fit(scene,width)
     house.name = `hamlet-${id}`
     house.position.set(x,id === 185 ? -.24 : .003,z)
     house.rotation.y = yaw

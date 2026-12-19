@@ -2,7 +2,7 @@
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import * as T from 'three'
 import { DISTRICT, HOUSE_BY_ID } from '@/game/design'
-import { loadHouses } from '@/game/town/houses'
+import { loadHouse } from '@/game/town/houses'
 import { markEntry, previewShell } from '@/game/town/hamlet'
 
 const props = defineProps<{ home:string; color:string }>()
@@ -45,8 +45,7 @@ async function change(){
     const north=id.startsWith('north')
     if(north || id.startsWith('m')) shell=await previewShell(id)
     else {
-      const list=await loadHouses()
-      const src=list.find(s=>s.def.id===id) ?? list[id==='n1'?1:3]!
+      const src=await loadHouse(id==='n1'?'h2':id==='n2'?'h4':id)
       if (!src.tris) throw new Error('住宅模型未就绪')
       shell=src.group.clone(true);shell.rotation.y=0;shell.position.set(0,.02,0)
       if(id.startsWith('n')) shell.scale.multiplyScalar(depth/Math.max(src.halfX,src.halfZ))

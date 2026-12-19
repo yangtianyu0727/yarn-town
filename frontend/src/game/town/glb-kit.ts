@@ -19,6 +19,17 @@ export function makeLoader(): GLTFLoader {
   return loader
 }
 
+// 只对网络资源重试；离线内联数据不重复解码。
+export async function retryAsset<T>(url: string, load: () => Promise<T>): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    try { return await load() }
+    catch (error) {
+      if (attempt >= 2 || url.startsWith('data:')) throw error
+      await new Promise(resolve => setTimeout(resolve, 350 * 3 ** attempt))
+    }
+  }
+}
+
 /**
  * 把 data: URI 自己解成 ArrayBuffer。
  *
@@ -46,7 +57,7 @@ function dataUriToBuffer(url: string): ArrayBuffer {
  * 六类资源都是内联 GLB，同样会遇到 fetch(data:) 被 CSP 拦掉的问题。
  */
 export function readGltf(loader: GLTFLoader, url: string): Promise<GLTF> {
-  if (!url.startsWith('data:')) return loader.loadAsync(url)
+  if (!url.startsWith('data:')) return retryAsset(url, () => loader.loadAsync(url))
   return new Promise<GLTF>((resolve, reject) => {
     let buf: ArrayBuffer
     try {

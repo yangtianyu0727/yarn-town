@@ -40,6 +40,7 @@ export class Pasture {
   private bodies:AABB[]=[]
   private playerBody:AABB={minX:0,maxX:0,minZ:0,maxZ:0,round:true}
   private avoid:AABB[]=[]
+  readonly ateliersReady: Promise<void>
   constructor(root:T.Group, boxes:AABB[]) {
     this.root.name='南门牧场'; root.add(this.root)
     weave(this.timber,10,.55); weave(this.fleece,22,.95)
@@ -134,7 +135,7 @@ export class Pasture {
         }
       }
     })
-    void buildAteliers(this.root,sites,()=>this.disposed).catch(e=>console.error('工坊载入失败',e))
+    this.ateliersReady = buildAteliers(this.root,sites,()=>this.disposed)
     this.box(-3.3,.45,39,2,.9,1,wood);block(-3.3,39,2.18,1.14,1.8)
     this.box(-3.3,1.02,39,2.18,.24,1.14,cream);this.sign('织品收货台',-3.3,1.55,39,0)
     for(const [geo,items] of this.parts) {

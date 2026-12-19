@@ -33,7 +33,7 @@ export async function loadBedFrames(aniso: number) {
       inner.userData.sharedModel = true
       models.set(id, inner)
     } catch (error) {
-      console.warn('床具未加载', id, error)
+      throw new Error(`床具未加载 ${id}: ${String(error)}`)
     }
   })
 }
