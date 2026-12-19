@@ -1300,6 +1300,8 @@ export class TownWorld {
       [-5.1, 2.3, 0.6],
     ]
     for (const [along, back, s] of specs) {
+      // 云顶阁前的西侧支路穿过这两处后院，交叉口两侧都不种树。
+      if ((def.id === 'h3' && along < 0) || (def.id === 'h5' && along > 0)) continue
       const t = gardenTree(def.z + along)
       t.scale.setScalar(s)
       const [tx, tz] = this.clearRoom(
@@ -2345,7 +2347,7 @@ export class TownWorld {
   private buildScenery(): void {
     mountainValley(this.root)
     const trees: [number, number, number][] = [
-      [-19, 22, 1.0], [-24, 12, 0.9],
+      [-19, 22, 1.0], [-24, 12, 0.9], [-22, 1, 1.1], [-25, -10, 1.0],
       [19, 24, 0.95], [24, 14, 1.05], [23, 6, 0.95], [26, -8, 1.1],
       [-18, -22, 1.0], [18, -21, 1.05], [-13, 24, 0.85], [13, 26, 0.9],
       [-30, -24, 1.2], [32, -24, 1.2], [-33, 16, 1.25], [34, 18, 1.2],
