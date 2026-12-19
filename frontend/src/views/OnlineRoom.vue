@@ -9,6 +9,7 @@ const busy=ref(''),message=ref(''),number=ref(''),code=ref(''),host=ref(false),n
 let sdk:VibeHubSDK.Client|undefined,unwatch:(()=>void)|undefined,stop:(()=>void)|undefined,disposed=false
 function leave(reason=''){
   stop?.();stop=undefined;code.value='';names.value=[];note.value='';message.value=reason
+  props.game.setOnlineName('')
 }
 async function run(label:string,fn:()=>Promise<void>){
   if(busy.value)return
@@ -35,6 +36,7 @@ function play(join:boolean){
     try{
       stop=startSync(room,()=>props.game.onlinePose(props.look,user.value?.name||'小镇居民'),p=>props.game.syncVisitors(p),
         (players,state)=>{names.value=players;note.value=state;host.value=room.isHost},leave)
+      props.game.setOnlineName((user.value?.name||'小镇居民').slice(0,24))
       code.value=room.roomId;host.value=room.isHost;note.value=room.isHost?'':'正在连接房主…'
     }catch(e){room.leave();throw e}
   })

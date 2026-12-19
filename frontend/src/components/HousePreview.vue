@@ -4,7 +4,6 @@ import * as T from 'three'
 import { DISTRICT, HOUSE_BY_ID } from '@/game/design'
 import { loadHouses } from '@/game/town/houses'
 import { markEntry, previewShell } from '@/game/town/hamlet'
-import { wallTint } from '@/game/town/residents'
 
 const props = defineProps<{ home:string; color:string }>()
 const canvas = ref<HTMLCanvasElement>()
@@ -94,7 +93,6 @@ onBeforeUnmount(()=>{
       <span v-if="status">{{status}}</span>
     </div>
     <figcaption><strong>{{HOUSE_BY_ID[home]?.name}}</strong><small>左右拖动旋转</small></figcaption>
-    <div class="tones"><i :style="{background:color}"/>门檐<i :style="{background:'#'+wallTint(color).getHexString()}"/>内墙</div>
   </figure>
 </template>
 <style scoped>
@@ -102,5 +100,5 @@ figure{margin:0;min-width:0;background:#fffaf0;border-radius:18px;padding:7px 7p
 .stage{position:relative;overflow:hidden;border-radius:13px;background:radial-gradient(ellipse 36% 10% at 50% 82%,#674a324f,transparent),linear-gradient(#b2e2e9,#fff3d5 69%,#d6e8ad 70%,#b3d496);height:clamp(180px,34vh,300px)}
 canvas{display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab}canvas:active{cursor:grabbing}
 .stage span{position:absolute;inset:0;display:grid;place-items:center;font-size:13px}
-figcaption,.tones{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:9px}small,.tones{font-size:12px;color:#825f49}i{width:42px;height:17px;border-radius:9px;border:1px solid #69442529}
+figcaption{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:9px}small{font-size:12px;color:#825f49}
 </style>
