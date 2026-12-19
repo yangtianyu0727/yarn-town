@@ -314,7 +314,8 @@ export class TownGame {
   private readonly nightFog = new THREE.Color(0x435484)
 
   private readonly showers: ReturnType<typeof precipitation>
-  private rest?: { pose: ReturnType<typeof sleepPose>, elapsed: number, wake: () => void }
+  private rest?: { pose: ReturnType<typeof sleepPose>, elapsed: number, wake: () => void,
+    fromP: THREE.Vector3, fromQ: THREE.Quaternion, veil?: (opacity:number)=>void }
 
   setDaylight(minute:number, weather:number) {
     this.nightTarget = THREE.MathUtils.smoothstep(minute, 18*60, 19*60)
@@ -326,13 +327,14 @@ export class TownGame {
     return bedside(this.inside, this.player.position)
   }
 
-  sleep(wake:()=>void) {
+  sleep(wake:()=>void, veil?:(opacity:number)=>void) {
     const target=this.sleepTarget
     if (!target || !this.inside || this.rest) return false
     this.keys.clear()
     this.player.stop()
     this.paused=true
-    this.rest={pose:sleepPose(this.inside,target),elapsed:0,wake}
+    this.rest={pose:sleepPose(this.inside,target),elapsed:0,wake,veil,
+      fromP:this.camera.position.clone(),fromQ:this.camera.quaternion.clone()}
     this.shadowDirty=true
     return true
   }
@@ -341,23 +343,19 @@ export class TownGame {
     const rest=this.rest!
     const {pose}=rest
     rest.elapsed+=dt
-    // 先在原地坐下，再把重心移到床上躺平；不再从站姿直接旋转成水平。
-    const sitT=THREE.MathUtils.smoothstep(rest.elapsed,0,.72)
-    const lieT=THREE.MathUtils.smoothstep(rest.elapsed,.58,1.48)
-    const a=this.avatar
+    const a=this.avatar, t=rest.elapsed
     a.setHidden(false)
-    a.setFade(1)
-    a.group.position.copy(this.player.position)
+    a.setFade(this.mode==='fps'?THREE.MathUtils.smoothstep(t,.22,.52):1)
+    a.group.position.copy(this.player.position).setY(ROOM.floorY)
     a.group.rotation.set(0,this.player.facing,0)
     a.update(dt,0)
-    a.setSleepPose(sitT)
+    a.setSleepPose(t,this.player.facing,pose)
     a.hideSleepShadow()
-    a.group.position.lerp(pose.feet,lieT)
-    a.group.position.y+=.11*Math.sin(Math.PI*lieT)+.009*lieT*Math.sin(4*rest.elapsed)
-    a.group.quaternion.slerp(pose.rotation,lieT)
-    const cameraT=THREE.MathUtils.smoothstep(rest.elapsed,0,1.48)
-    this.camera.position.lerp(pose.camera,cameraT)
-    this.camera.quaternion.slerp(pose.view,cameraT)
+    // 坐稳时镜头也已就位。后仰全程固定侧视，黑场与动画共用时钟。
+    const cameraT=THREE.MathUtils.smoothstep(t,0,.95)
+    this.camera.position.lerpVectors(rest.fromP,pose.camera,cameraT)
+    this.camera.quaternion.slerpQuaternions(rest.fromQ,pose.view,cameraT)
+    rest.veil?.(THREE.MathUtils.smoothstep(t,2.75,3.43))
     if(rest.elapsed>=3.6){
       a.group.rotation.set(0,this.player.facing,0)
       a.group.position.copy(this.player.position)

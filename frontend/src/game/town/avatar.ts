@@ -271,8 +271,7 @@ export class Avatar {
   private readonly tPuffPos = new THREE.Vector3()
 
   private gait?: ReturnType<typeof characterGait>
-  /** 睡眠过渡时复用的骨骼基准；每帧先由步态复位，再叠加坐下 / 躺下姿势。 */
-  private sleepPelvisY = 0
+  private readonly hipOffset = new THREE.Vector3(0, .32, 0)
 
   constructor(look?: import('./characters').Look) {
     this.group.name = 'avatar'
@@ -367,7 +366,8 @@ export class Avatar {
     })
     this.body.add(root)
     this.model = root
-    this.sleepPelvisY = this.bones.get('Pelvis')?.position.y ?? 0
+    const hip = this.bones.get('Pelvis')
+    if (hip) this.hipOffset.copy(hip.position).multiply(root.scale)
     if (this.bones.has('ThighL')) {
       this.gait = characterGait(root)
       this.stepReach = this.gait.reach
@@ -706,29 +706,38 @@ export class Avatar {
     this.updateEffects(dt)
   }
 
-  /**
-   * 睡觉不是把整个人直接旋转九十度，而是先坐下、再向床面躺倒。
-   * `t` 是整段动作的 0~1 进度；步态 update 已在本帧先写回站立基准。
-   */
-  setSleepPose(t: number): void {
-    const p = THREE.MathUtils.clamp(t, 0, 1)
-    const sit = THREE.MathUtils.smoothstep(p, 0, .42)
-    const recline = THREE.MathUtils.smoothstep(p, .34, 1)
-    const pelvis = this.bones.get('Pelvis')
-    const torso = this.bones.get('Torso')
-    const head = this.bones.get('Head')
-    if (pelvis) pelvis.position.y = this.sleepPelvisY - .075 * sit
-    if (torso) torso.rotation.x -= .28 * sit + .72 * recline
-    if (head) head.rotation.x -= .12 * sit + .22 * recline
+  /** 每帧接在步态复位后。以髋而非鞋底为轴，坐稳后不再横移。 */
+  setSleepPose(t: number, facing: number, pose: ReturnType<typeof import('./sleep').sleepPose>): void {
+    const ease = (start:number,end:number) => THREE.MathUtils.smoothstep(t,start,end)
+    const sit = ease(.18,.93), move = ease(.12,.95), lie = ease(1.1,2.2)
+    const turn = pose.yaw - facing
+    const yaw = facing + Math.atan2(Math.sin(turn),Math.cos(turn)) * ease(0,.78)
+    const pitch = Math.PI / 2 * lie
+    const hip = this.hipOffset, anchor = this.tAxis.copy(hip).applyAxisAngle(UP,facing).add(this.group.position)
+    const end = this.forward.copy(hip).applyQuaternion(pose.rotation).add(pose.feet)
+    // 床比短腿角色的髋高：先撑起身体，越过床沿后再落座。睡垫则直接下蹲。
+    const rise = Math.max(0,end.y-anchor.y)
+    anchor.lerp(end,move)
+    anchor.y += rise*(ease(.05,.61)-move) + .08*Math.sin(Math.PI*move) - .065*sit*(1-lie)
+    this.group.rotation.set(pitch,yaw,0,'YXZ')
+    this.group.position.copy(anchor).sub(this.forward.copy(hip).applyQuaternion(this.group.quaternion))
 
-    // 坐下时膝盖先收起来；进入躺姿后逐渐放松，避免腿像一根木棍被拖平。
-    for (const side of ['L', 'R'] as const) {
-      const thigh = this.bones.get(`Thigh${side}`)
-      const knee = this.bones.get(`Knee${side}`)
-      const foot = this.bones.get(`Foot${side}`)
-      if (thigh) thigh.rotation.x += .62 * sit - .18 * recline
-      if (knee) knee.rotation.x -= 1.28 * sit * (1 - .25 * recline)
-      if (foot) foot.rotation.x += .58 * sit - .18 * recline
+    const brace = sit*(1-lie), curl = Math.sin(Math.PI*lie)
+    const torso = this.bones.get('Torso'), head = this.bones.get('Head')
+    if (torso) torso.rotation.x -= .12*brace + .09*curl
+    if (head) head.rotation.x += .06*brace - .21*curl - .045*lie
+    for (const side of ['L','R'] as const) {
+      const thigh = this.bones.get(`Thigh${side}`), knee = this.bones.get(`Knee${side}`)
+      const foot = this.bones.get(`Foot${side}`), arm = this.bones.get(`Arm${side}`)
+      const elbow = this.bones.get(`Elbow${side}`)
+      const lift = ease(.55,side==='L'?1.45:1.6)
+      const stretch = ease(1.18,side==='L'?2.04:2.17)
+      // 大腿保持朝床尾，骨盆后转多少就抵消多少；两脚先后落下。
+      if (thigh) thigh.rotation.x += 1.52*sit + .48*(lift-stretch) - pitch + .15*stretch
+      if (knee) knee.rotation.x -= 1.25*sit - .43*lift - .64*stretch
+      if (foot) foot.rotation.x += .12*brace - .09*lie
+      if (arm) arm.rotation.x += -.42*brace + .18*lie + .19*curl
+      if (elbow) elbow.rotation.x += .23*brace + .38*lie
     }
   }
 

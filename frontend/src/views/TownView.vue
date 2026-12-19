@@ -133,7 +133,7 @@ function chooseWeather(index:number){
 }
 function closeWeather(){if(game)game.paused=false}
 const night=computed(()=>store.life.minute>=sunset)
-const sleeping=ref(false), restHint=ref('')
+const sleeping=ref(false), restHint=ref(''), sleepOpacity=ref(0)
 const clock=computed(()=>[Math.floor(store.life.minute/60),store.life.minute%60].map(n=>String(n).padStart(2,'0')).join(':'))
 let dayTimer=0, elapsed=0, lastTick=0
 function tickDay(){
@@ -158,6 +158,7 @@ function restAtHome(){
   if(!game || sleeping.value)return false
   const target=game.sleepTarget
   if(!target || (target==='mat' && !night.value))return false
+  sleepOpacity.value=0
   sleeping.value=game.sleep(()=>{
     sleeping.value=false
     if(night.value){
@@ -171,7 +172,7 @@ function restAtHome(){
       game?.setDaylight(store.life.minute,store.life.weather)
       showToast(night.value?'已到 19:00，按 E 睡到明早':`小憩醒来，现在是 ${clock.value}`)
     }
-  })
+  }, opacity=>{sleepOpacity.value=opacity})
   return sleeping.value
 }
 const locked = ref(false)
@@ -760,7 +761,7 @@ function pickStyle(style: PickStyle): void {
 
     <!-- 顶部 HUD：左边是「我有多少宝石 / 下一步建什么 / 屋里叫什么」，
          右边是「去闯关 / 还差几关开下一栋」。整条不接鼠标，免得挡视角 -->
-    <div v-if="sleeping" class="sleepVeil">{{night?'晚安，明早见':'小憩片刻'}}</div>
+    <div v-if="sleeping" class="sleepVeil" :style="{opacity:sleepOpacity}">{{night?'晚安，明早见':'小憩片刻'}}</div>
     <div v-show="!sleeping" class="hud">
       <div class="hudLeft">
         <!-- 宝石余额：全游戏唯一的货币，所有价格都以它为单位 -->
@@ -937,8 +938,7 @@ function pickStyle(style: PickStyle): void {
 </template>
 
 <style scoped>
-.sleepVeil{position:absolute;inset:0;z-index:60;display:grid;place-items:center;color:#fff3dc;background:#192039;font-size:24px;letter-spacing:4px;animation:restFade 3.4s ease both}
-@keyframes restFade{0%,55%{opacity:0}90%,100%{opacity:1}}
+.sleepVeil{position:absolute;inset:0;z-index:60;display:grid;place-items:center;color:#fff3dc;background:#192039;font-size:24px;letter-spacing:4px}
 .town:has(.sleepVeil) .hintStack{display:none}
 .travel{margin:auto;padding:26px 30px;background:#fff5de;color:#613d28;text-align:center;border:3px solid #e3bb83;border-radius:24px;box-shadow:0 10px 40px #3b29194d}
 .travel::backdrop{background:#20333280}
