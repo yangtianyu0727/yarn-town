@@ -2,6 +2,7 @@ import * as T from 'three'
 import { buildAteliers } from './hamlet'
 import { weave } from './wool'
 import type { AABB } from './player'
+import { unstick } from './collision'
 export const names = ['奶糖','可可','云朵','杏仁','芝麻','芋圆','椰蓉','糯米']
 import { paints } from '../neighborhood'
 export { dyes, paints } from '../neighborhood'
@@ -36,6 +37,9 @@ export class Pasture {
   private lambs:ReturnType<Pasture['lamb']>[]=[]
   private marker = new T.Mesh(new T.RingGeometry(.48,.54,40),new T.MeshBasicMaterial({color:0xffe059,side:T.DoubleSide}))
   selected=0
+  private bodies:AABB[]=[]
+  private playerBody:AABB={minX:0,maxX:0,minZ:0,maxZ:0,round:true}
+  private avoid:AABB[]=[]
   constructor(root:T.Group, boxes:AABB[]) {
     this.root.name='南门牧场'; root.add(this.root)
     weave(this.timber,10,.55); weave(this.fleece,22,.95)
@@ -67,7 +71,8 @@ export class Pasture {
       const [a,z]=stalls[i]!, side=Math.sign(a), x=workshopSites[i]!.x
       const roof=[0x318c92,0xcd5866,0xd38330,0x7961a4][i]!
       sites.push([x,z,roof])
-      block(x,z,4.5,5,4.4); block(a,z,1.3,1.65,1)
+      block(x,z,4.5,5,4.4); block(a,z,i===3?1.44:1.34,1.7,[1.3,1.32,1.53,1.84][i]!)
+      block(x-side*2.22,z+1.62,.46,.86,.88)
       const front=x-side*2.22
       this.box(x,.085,z,4.5,.17,5,0xb88665)
       // 临街挑廊独立落柱，托住雨篷、灯笼和招牌。
@@ -130,7 +135,7 @@ export class Pasture {
       }
     })
     void buildAteliers(this.root,sites,()=>this.disposed).catch(e=>console.error('工坊载入失败',e))
-    this.box(-3.3,.45,39,2,.9,1,wood);block(-3.3,39,2,1,1)
+    this.box(-3.3,.45,39,2,.9,1,wood);block(-3.3,39,2.18,1.14,1.8)
     this.box(-3.3,1.02,39,2.18,.24,1.14,cream);this.sign('织品收货台',-3.3,1.55,39,0)
     for(const [geo,items] of this.parts) {
       const group=new T.InstancedMesh(geo,this.timber,items.length)
@@ -145,6 +150,9 @@ export class Pasture {
     ctx.fillStyle=fade;ctx.fillRect(0,0,64,64)
     this.shade.map=new T.CanvasTexture(canvas)
     this.lambs=names.map((_,i)=>this.lamb(i))
+    this.bodies=names.map(()=>({minX:0,maxX:0,minZ:0,maxZ:0,h:1,round:true,active:false}))
+    boxes.push(...this.bodies)
+    this.avoid=[this.playerBody,...boxes.filter(b=>b.maxZ>19),...this.bodies]
   }
   private disposed=false
   dispose(){this.disposed=true}
@@ -227,6 +235,11 @@ export class Pasture {
   update(dt:number,pos:T.Vector3,yaw:number){
     this.x=pos.x;this.z=pos.z;this.yaw=yaw
     const time=Date.now()/1000
+    const body=this.playerBody
+    if(body){
+      body.minX=pos.x-.42;body.maxX=pos.x+.42;body.minZ=pos.z-.42;body.maxZ=pos.z+.42
+      for(const b of this.bodies??[])b.active=false
+    }
     for(const r of this.rotors) r.rotation.x=time*.65
     this.lambs.forEach(({root,pose},i)=>{
       const s=stage(this.progress.steps[i]!),t=time+i*3.2, wild=s===0
@@ -243,6 +256,11 @@ export class Pasture {
       }
       root.visible=pos.distanceToSquared(root.position)<22**2
       if(!root.visible) return
+      if(root.scale.x===1 && this.bodies?.[i]){
+        const b=this.bodies[i]!,r=.62,p=root.position
+        unstick(p,r,this.avoid??[])
+        b.active=true;b.minX=p.x-r;b.maxX=p.x+r;b.minZ=p.z-r;b.maxZ=p.z+r
+      }
       root.rotation.y=wild?Math.atan2(dir*.97*Math.cos(.69*t),1.22*Math.cos(.9*t)):Math.atan2(pos.x-x,pos.z-z)
       root.children[1]!.visible=root.scale.x===1
       pose(t,wild,s>=4)

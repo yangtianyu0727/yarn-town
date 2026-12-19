@@ -22,6 +22,8 @@ import { weave, wool, woolEnabled } from './wool'
  * 碰撞不在这里做：world 只负责长相，盒子由 TownGame 从这里导出的表里取。
  */
 import * as THREE from 'three'
+import { bounds, footprint } from './collision'
+import type { AABB } from './player'
 import {
   DECOR_SPOTS,
   FLOWER_ORDER,
@@ -468,6 +470,31 @@ function assignSpread<T extends string>(
  * 「什么时候能安全读碰撞盒」；销毁后异步回调靠 disposed 拦住。
  */
 export class TownWorld {
+  readonly solids:AABB[]=[]
+  readonly spotBoxes=new Map<string,AABB>()
+
+  private registerScenery(){
+    const matrix=new THREE.Matrix4(), p=new THREE.Vector3(), box=new THREE.Box3()
+    for(const obj of this.root.children){
+      if(obj.name==='building-tree'){this.solids.push(footprint(obj));continue}
+      if(!(obj instanceof THREE.InstancedMesh) || (obj.geometry.name!=='solid-rocks' && obj.name!=='spruce-groves'))continue
+      obj.updateWorldMatrix(true,false)
+      const pos=obj.geometry.getAttribute('position')
+      for(let i=0;i<obj.count;i++){
+        obj.getMatrixAt(i,matrix);matrix.premultiply(obj.matrixWorld)
+        p.setFromMatrixPosition(matrix)
+        if(p.z<TOWN.north-3 || p.z>GATE.outsideZ+3 || Math.abs(p.x)>(p.z>21?TOWN.halfX:TOWN.outerX)+3)continue
+        box.makeEmpty()
+        let h=0
+        for(let j=0;j<pos.count;j++){
+          p.fromBufferAttribute(pos,j).applyMatrix4(matrix)
+          h=Math.max(h,p.y)
+          if(p.y<=1.35)box.expandByPoint(p)
+        }
+        if(!box.isEmpty() && h>0)this.solids.push({minX:box.min.x,maxX:box.max.x,minZ:box.min.z,maxZ:box.max.z,h})
+      }
+    }
+  }
   readonly root = new THREE.Group()
   readonly interiors = new THREE.Group()
   readonly plots = new Map<string, PlotVisual>()
@@ -594,6 +621,7 @@ export class TownWorld {
     this.gateReady = this.buildGate()
     this.buildScenery()
     this.buildNatureLayer()
+    this.registerScenery()
     this.buildRoadBeds()
     this.buildDecorSpots()
     // 异步层：房子到位后才有门口花坛和室内；花坛 → 路灯 → 书架 → 桌子逐级排，
@@ -604,7 +632,7 @@ export class TownWorld {
     void loadFlowers()
     this.housesReady = this.buildHouses()
     const hamletReady = this.housesReady.then(() => {
-      if (!this.disposed) return buildHamlet(this.root, () => this.disposed)
+      if (!this.disposed) return buildHamlet(this.root, () => this.disposed, this.solids)
     })
     this.bedsReady = this.housesReady.then(() => this.flushBeds())
     // 首屏该等的三样：门、房、门口花坛。Promise.all 里任何一个 reject 都算失败，
@@ -919,6 +947,7 @@ export class TownWorld {
     wheel.scale.setScalar(0.95)
     wheel.rotation.y = -0.35
     this.root.add(wheel)
+    this.solids.push(bounds(wheel))
   }
 
   /**
@@ -1027,6 +1056,7 @@ export class TownWorld {
       g.position.set(p.x, 0, p.z)
       g.rotation.y = p.rot
       if (p.s) g.scale.setScalar(p.s)
+      g.userData.streetProp=true
       this.root.add(g)
     }
   }
@@ -1044,6 +1074,7 @@ export class TownWorld {
   private buildHouses(): Promise<LoadedHouse[]> {
     return loadHouses()
       .then((list) => {
+        const firstProp=this.root.children.length
         for (const h of list) {
           // 房子本体只写房心坐标：朝向、贴地、居中都在 houses.ts 里归一化过了。
           h.group.position.x = h.def.x
@@ -1071,6 +1102,17 @@ export class TownWorld {
         this.addStreetProps()
         this.addRoadFences(list)
         this.addNeighbors(list)
+        // 一次性登记街边摆件、斜栅栏、庭院植被、邻屋和门框。排除地面、发光标记和动态装饰。
+        for(const obj of this.root.children.slice(firstProp)){
+          if(obj.name.startsWith('entry-')){
+            for(const m of obj.children){
+              const b=bounds(m)
+              if((b.h??0)>.16 && m.position.y<1.4)this.solids.push(b)
+            }
+          } else if(obj.name==='building-tree' || obj.name==='hazel' || obj.userData.streetProp){
+            this.solids.push(footprint(obj))
+          }
+        }
         // 这六栋房连同小路、盆栽、后院、室内是一次性挂进来的，没有任何动画，
         // 阴影不会自己跟上 —— 必须在这一批结束时点名重画一次
         this.markShadow()
@@ -1227,6 +1269,7 @@ export class TownWorld {
         def.z + dz * (h.halfX + out) + pz * along,
       )
       g.position.set(gx, 0, gz)
+      g.userData.streetProp=true
       g.traverse((o) => {
         if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).castShadow = true
       })
@@ -1336,6 +1379,7 @@ export class TownWorld {
         g.position.set(cx, 0, cz)
         g.rotation.y = rot
 
+        g.userData.streetProp=true
         const seg = 2.1
         for (const px of [-seg / 2, 0, seg / 2]) {
           const post = new THREE.Mesh(postGeo, postMat)
@@ -1362,6 +1406,7 @@ export class TownWorld {
     const tree = createBuilding('tree')
     tree.scale.setScalar(1.2)
     tree.position.set(end.x - 3.1, 0, end.z - 0.2)
+    tree.userData.streetProp=true
     this.root.add(tree)
     const tree2 = gardenTree(1)
     tree2.scale.setScalar(0.92)
@@ -1416,6 +1461,7 @@ export class TownWorld {
         clone.scale.multiplyScalar(hx / Math.max(src.halfX,src.halfZ))
         clone.position.set(x,0,z)
         clone.rotation.y += def.rotY-src.def.rotY
+        clone.userData.streetProp=true
         this.root.add(clone)
       }
       const room = buildRoom(def,def.rotY===0?hz:hx,this.interiors,this.root,{
@@ -1780,6 +1826,7 @@ export class TownWorld {
     node.style = style
 
     this.writeLampBox(lamp, inst)
+    Object.assign(this.lampBoxById.get(lamp.id)!,footprint(piece,true))
   }
 
   /**
@@ -1946,10 +1993,8 @@ export class TownWorld {
    * 而且**改字段而不是换对象**：TownGame 已经把盒子的引用塞进障碍表了。
    */
   private writeBedBox(bed: QueuedBed, halfX: number, halfZ: number): void {
-    // 收到 86%：花坛外圈是松散叶片，贴边走过时不该被看不见的空气挡住；
-    // 但收得太狠玩家又能从花里穿过去，0.86 是这两头的折中。
-    const bx = halfX * 0.86
-    const bz = halfZ * 0.86
+    const bx = halfX
+    const bz = halfZ
     let box = this.bedBoxById.get(bed.id)
     if (!box) {
       box = {
@@ -2057,6 +2102,8 @@ export class TownWorld {
     piece.rotation.y = v.def.rot
     piece.scale.set(1, 0.02, 1)
     v.built.add(piece)
+    const collider=this.spotBoxes.get(v.def.id)
+    if(collider)Object.assign(collider,footprint(piece,true),{round:false})
     this.growing.push({ obj: piece, t: 0 })
 
     // 挂进统一的表：站在跟前按 E 才能查出「这是哪一处、现在哪一款」
@@ -2099,6 +2146,8 @@ export class TownWorld {
     piece.position.y = 0.02
     piece.scale.set(1, 0.02, 1)
     v.built.add(piece)
+    const collider=this.spotBoxes.get(v.def.id)
+    if(collider)Object.assign(collider,footprint(piece,true),{round:false})
     this.growing.push({ obj: piece, t: 0 })
     v.built.add(this.makeLampRig(inst))
 
@@ -2128,6 +2177,8 @@ export class TownWorld {
     const piece = this.makeDecorLamp()
     piece.scale.set(1, 0.02, 1)
     v.built.add(piece)
+    const collider=this.spotBoxes.get(v.def.id)
+    if(collider)Object.assign(collider,footprint(piece,true),{round:false})
     this.growing.push({ obj: piece, t: 0 })
     const id = v.def.id
     const existing = this.decorNodes.get(id)

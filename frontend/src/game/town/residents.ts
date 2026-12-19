@@ -24,12 +24,14 @@ export function furnishNeighbors(root:T.Group,rooms:Map<string,BuiltRoom>,life:L
       neighbor.position.set(-1.25, ROOM.floorY, -.48)
       neighbor.rotation.y = Math.PI + .6
       room.group.add(neighbor)
+      const pos=neighbor.getWorldPosition(new T.Vector3()), base=room.allBoxes
+      const body={minX:pos.x-.4,maxX:pos.x+.4,minZ:pos.z-.4,maxZ:pos.z+.4,round:true,h:1.28,active:true}
+      room.allBoxes=()=>[...base(),body]
       void characterModel(neighborLook(i, life)).then(model => {
         model.traverse(o => { if (o instanceof T.Mesh) o.castShadow = true })
         neighbor.add(model)
-        const pos = neighbor.getWorldPosition(new T.Vector3()), base = room.allBoxes
-        room.allBoxes = () => [...base(), {minX:pos.x-.25,maxX:pos.x+.25,minZ:pos.z-.25,maxZ:pos.z+.25}]
       }).catch(error => {
+        body.active=false
         neighbor.removeFromParent()
         console.warn('居民模型加载失败', h.id, error)
       })

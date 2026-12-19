@@ -18,7 +18,7 @@
  * 不然过渡途中按空格会触发一个「看不见的门」。
  */
 import * as THREE from 'three'
-import { BUILDING_FOOTPRINT } from './buildings'
+import { footprint, unstick } from './collision'
 import { setFlowerAnisotropy } from './flowers'
 import { setMaxAnisotropy } from './houses'
 import { setLampAnisotropy } from './lamps'
@@ -27,7 +27,7 @@ import { precipitation } from './precipitation'
 import { sleepPose, bedside } from './sleep'
 import { loadBedFrames } from './bedframes'
 import { setTableAnisotropy } from './tables'
-import { Player, type AABB } from './player'
+import { Player, hitT, type AABB } from './player'
 import { Avatar } from './avatar'
 import { Pasture } from './pasture'
 import { ColorGrade } from './post'
@@ -36,7 +36,6 @@ import { EMPTY_CURB_RADIUS, TownWorld } from './world'
 import {
   DISTRICT,
   GATE,
-  PLOT_BY_ID,
   SLOT_ORDER,
   TOWN,
   type BuildingId,
@@ -241,13 +240,12 @@ export class TownGame {
 
   /** 街上所有静态障碍（墙、房、家具）。进屋后换成 roomBoxes */
   private obstacles: AABB[] = []
-  private readonly decorBoxes = new Map<string, AABB>()
 
   private addEmptyObstacles(): void {
     for (const [id, { def: { x, z } }] of this.world.decorSpots) {
       const r = EMPTY_CURB_RADIUS
       const box = { minX: x - r, maxX: x + r, minZ: z - r, maxZ: z + r, round: true, h: 0.19 }
-      this.decorBoxes.set(id, box)
+      this.world.spotBoxes.set(id, box)
       this.obstacles.push(box)
     }
     // 桩帽比桩身宽；地块未激活或建成后，木桩随轮廓一起消失。
@@ -462,8 +460,8 @@ export class TownGame {
     this.worldReady = Promise.all([this.world.coreReady, this.avatar.ready, loadBedFrames(aniso)]).then(() => {})
     // 碰撞盒按来源分五批加：纺车是死的、房子要等异步、门和围栏分开放，
     // 每批单独一个函数，出问题好定位是哪一类挡错了
+    this.obstacles=this.world.solids
     this.addEmptyObstacles()
-    this.addWheelObstacle()
     this.addHouseObstacles()
     this.addGateObstacles()
     this.addFenceObstacles()
@@ -596,7 +594,7 @@ export class TownGame {
       if (!v || v.built) continue
       const g = this.world.showBuilding(plotId, bid)
       if (!g) continue
-      this.addObstacle(plotId, bid)
+      this.obstacles.push(footprint(g))
       if (animate) {
         // 从 2cm 高开始长：0 会让矩阵退化（scale 为 0 时法线算不出来，
         // 某些显卡上会整块变黑），2cm 视觉上跟 0 没区别
@@ -609,31 +607,12 @@ export class TownGame {
     this.world.setBeacon(st.activeIds[0] ?? null)
   }
 
-  /**
-   * 给一件新家具补碰撞盒。
-   *
-   * 家具的碰撞尺寸是「本地宽 × 本地深」，地块转过 90° 之后两者要对调。
-   * 判断方法：|sin(rotY)| > 0.5 就是转了接近 90°（或 270°），
-   * 用三角函数而不是列 0/90/180/270 四档，是因为地块角度本来就是任意值。
-   */
-  private addObstacle(plotId: string, bid: BuildingId): void {
-    const def = PLOT_BY_ID[plotId]
-    const fp = BUILDING_FOOTPRINT[bid]
-    if (!def || !fp) return
-    const swapped = Math.abs(Math.sin(def.rotY)) > 0.5
-    const hw = swapped ? fp.hd : fp.hw
-    const hd = swapped ? fp.hw : fp.hd
-    this.obstacles.push({
-      minX: def.x - hw,
-      maxX: def.x + hw,
-      minZ: def.z - hd,
-      maxZ: def.z + hd,
-    })
-  }
-
-  /** 进门右手边的纺车，撞得住。纺车比相机高，镜头也该让路 */
-  private addWheelObstacle(): void {
-    this.obstacles.push({ minX: 3.5, maxX: 6.5, minZ: 13.8, maxZ: 16.2, h: 1.7 })
+  private safeLanding(){
+    const room=this.inside
+    if(!room){unstick(this.player.position,this.player.radius,this.obstacles);return}
+    const center=room.group.position,side=Math.abs(Math.sin(room.def.rotY))>.5
+    unstick(this.player.position,this.player.radius,this.roomBoxes,(x,z)=>
+      Math.abs(x-center.x)<(side?ROOM.d:ROOM.w)/2 && Math.abs(z-center.z)<(side?ROOM.w:ROOM.d)/2)
   }
 
   /**
@@ -641,21 +620,14 @@ export class TownGame {
    * 所以拿到结果再补，加载失败就一栋也不加（宁可穿模也别拿错尺寸挡住路）。
    */
   private addHouseObstacles(): void {
-    for (const {x,z,hx,hz} of DISTRICT) {
+    for (const {id,x,z,hx,hz} of DISTRICT) {
+      if(id.startsWith('north'))continue
       this.obstacles.push({minX:x-hx,maxX:x+hx,minZ:z-hz,maxZ:z+hz})
     }
     void this.world.housesReady.then((list) => {
       if (this.disposed) return
       for (const h of list) {
-        // 略小于视觉占地，玩家可以贴着墙根走过去
-        const hw = Math.max(1.1, h.halfX - 0.35)
-        const hd = Math.max(1.1, h.halfZ - 0.35)
-        this.obstacles.push({
-          minX: h.def.x - hw,
-          maxX: h.def.x + hw,
-          minZ: h.def.z - hd,
-          maxZ: h.def.z + hd,
-        })
+        this.obstacles.push(footprint(h.group))
       }
       // 房间是房子加载完才建出来的 —— 存档里买的家具要在这之后再摆一遍
       if (this.furniState) this.syncFurni(this.furniState())
@@ -685,27 +657,16 @@ export class TownGame {
     })
   }
 
-  /**
-   * 南门拱门**故意不加碰撞盒**。
-   *
-   * 这个模型是花园拱门，量下来的门洞净宽只有 1.24m，而玩家碰撞半径是 0.42m ——
-   * 左右各只剩 0.2m 余量，真按柱子的位置加盒子，玩家会在门口来回被弹，
-   * 体验比穿模糟得多。
-   *
-   * 所以门洞完全开放：玩家自然走中线就能穿过（0.84m 直径 < 1.24m），
-   * 走偏了最多蹭进柱子边上的藤蔓里 —— 这模型本来就是爬满藤的花拱，
-   * 蹭一下不像穿墙。两侧的围栏碰撞（addFenceObstacles）仍然在，
-   * 玩家不会从缺口之外绕进院子。
-   */
+  // 模型到达前后分别使用木牌坊和石拱的净宽，门洞始终留空。
   private addGateObstacles(): void {
+    const posts=[-2.15,2.15].map(x=>({minX:x-.15,maxX:x+.15,minZ:TOWN.halfZ-.15,maxZ:TOWN.halfZ+.15,active:true}))
+    this.obstacles.push(...posts)
     void this.world.gateReady.then((gate) => {
-      if (!gate) return
-      // 挡住石拱两侧的墙身，但**从门洞净宽再往外让 10cm 起挡**。
-      // 上一版是按 halfX * 0.88 挡的（1.84m 处），比实际洞宽宽出太多，
-      // 玩家能斜着走进柱子肚子里 —— 现在是贴着洞边挡，走中间不会撞。
+      if (!gate || this.disposed) return
+      for(const post of posts)post.active=false
       const z = TOWN.halfZ
-      const half = gate.halfZ + 0.1
-      const inner = gate.halfOpening + 0.1
+      const half = gate.halfZ
+      const inner = gate.halfOpening
       this.obstacles.push(
         { minX: -gate.halfX - 0.1, maxX: -inner, minZ: z - half, maxZ: z + half },
         { minX: inner, maxX: gate.halfX + 0.1, minZ: z - half, maxZ: z + half },
@@ -783,6 +744,17 @@ export class TownGame {
     this.roomLook.copy(p.position).setY(.78)
     this.roomCamPos.set(p.position.x+Math.sin(p.yaw)*distance,
       Math.min(ROOM.h-.24,.78-2.55*Math.sin(p.pitch)),p.position.z+Math.cos(p.yaw)*distance)
+    // 室内墙面已限距，另查镜头到玩家之间的高家具和展示架。
+    if(!this.rest){
+      const a=this.roomLook,b=this.roomCamPos
+      let limit=1
+      for(const box of this.roomBoxes){
+        if(box.active===false || box.h===undefined)continue
+        const t=hitT(a.x,a.z,b.x,b.z,box,.18)
+        if(t<limit && box.h+.1>=Math.min(b.y,a.y+(b.y-a.y)*t))limit=t
+      }
+      if(limit<1)b.lerp(a,1-limit)
+    }
     this.roomMat.lookAt(this.roomCamPos,this.roomLook,UP_Y)
     this.camera.position.copy(this.roomCamPos)
     this.roomQuat.setFromRotationMatrix(this.roomMat)
@@ -942,6 +914,7 @@ export class TownGame {
       this.roomBoxes = room.allBoxes()
       this.hemi.intensity = HEMI_IN
       this.player.position.set(room.inside.x, 0, room.inside.z)
+      this.safeLanding()
       this.player.yaw = room.inside.yaw
       this.player.facing = room.inside.yaw
       // 屋里走的是固定机位，pitch 这时没用；留着给出门回街上用
@@ -984,6 +957,7 @@ export class TownGame {
       this.roomBoxes = []
       this.hemi.intensity = HEMI_OUT
       this.player.position.set(room.outside.x, 0, room.outside.z)
+      this.safeLanding()
       this.player.yaw = room.outside.yaw
       this.player.facing = room.outside.yaw
       // 出门回街上：默认俯角，不然从固定机位出来会仰着天走路
@@ -1005,6 +979,7 @@ export class TownGame {
 
   personalize(life:import('../neighborhood').Life){
     furnishNeighbors(this.world.root,this.world.rooms,life)
+    this.refreshRoomBoxes()
     this.shadowDirty=true
   }
 
@@ -1019,6 +994,7 @@ export class TownGame {
     this.keys.clear()
     this.player.stop()
     this.player.position.set(outside.x, 0, outside.z)
+    this.safeLanding()
     this.player.yaw = this.player.facing = def.rotY
     this.player.pitch = TPS_PITCH
     this.player.resetCameraDist()
@@ -1123,17 +1099,7 @@ export class TownGame {
 
       if (!v.kind) {
         this.world.placeDecor(spotId, p.kind, p.style ?? null)
-        // 花坛模型 1.0–1.5m 宽，取 0.62 当半宽；路灯底座窄，0.26 就够。
-        // 这两处由 world 里的碰撞盒精确管着（换款会跟着改），这里只是兜底 ——
-        // 模型还没加载完的那零点几秒也得挡得住人
-        const half = p.kind === 'flower' ? 0.62 : 0.26
-        const box = this.decorBoxes.get(spotId)!
-        box.round = false
-        delete box.h
-        box.minX = v.def.x - half
-        box.maxX = v.def.x + half
-        box.minZ = v.def.z - half
-        box.maxZ = v.def.z + half
+        // 模型异步就位、换款时原位改写同一个碰撞盒。
         continue
       }
 
@@ -1194,7 +1160,10 @@ export class TownGame {
     this.shadowDirty=true
   }
   private refreshRoomBoxes(): void {
-    if (this.inside) this.roomBoxes = this.inside.allBoxes()
+    if (this.inside){
+      this.roomBoxes=this.inside.allBoxes()
+      this.safeLanding()
+    }
   }
 
   /* ------------------------------------------------------ 事件 */

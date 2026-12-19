@@ -10,6 +10,8 @@ import atelier from '../../assets/hamlet/atelier-183.glb?url'
 
 // 185 的长轴横置在北端；沿两排旧屋的间隙延续西侧双院、东侧高点和南侧低院。
 import { DISTRICT } from '../design'
+import { bounds, streetShell } from './collision'
+import type { AABB } from './player'
 const row = [
   [lane, 185, 24, Math.PI / 2],
   [west, 182, 8.4, Math.PI / 2],
@@ -44,7 +46,7 @@ export async function previewShell(id:string) {
   return house
 }
 
-export function buildHamlet(root:T.Group, disposed:()=>boolean) {
+export function buildHamlet(root:T.Group, disposed:()=>boolean, solids:AABB[]) {
   const loader = makeLoader()
   return Promise.all(row.map(async ([url,id,width,yaw]) => {
     const {x,z} = id === 185 ? {x:0,z:-28.5} : DISTRICT.find(d => d.id === `m${id}`)!
@@ -55,11 +57,12 @@ export function buildHamlet(root:T.Group, disposed:()=>boolean) {
     house.position.set(x,id === 185 ? -.24 : .003,z)
     house.rotation.y = yaw
     root.add(house)
+    streetShell(house,solids)
   })).catch(e => console.error('街景模型加载失败', e))
 }
 
 // 门框、暖窗和石阶跟随实际交互点，避免模型自带的院落把入口藏在深处。
-export function markEntry(root:T.Group, room:Pick<import('./rooms').BuiltRoom,'def'|'door'|'group'>, shop:number) {
+export function markEntry(root:T.Group, room:Pick<import('./rooms').BuiltRoom,'def'|'door'|'group'> & {boxes?:AABB[]}, shop:number) {
   const entry = new T.Group()
   entry.name = `entry-${room.def.id}`
   entry.position.set(room.door.x,0,room.door.z)
@@ -84,6 +87,7 @@ export function markEntry(root:T.Group, room:Pick<import('./rooms').BuiltRoom,'d
   if(shop < 0) return
   // 工坊后墙展示各工序的羊毛、染布、线轴和织物。
   const g = room.group
+  const first=g.children.length
   for(const y of [1.1,1.95]) part(g,0,y,-1.98,3.9,.09,.36,trim)
   for(let i=0;i<7;i++) {
     const x=(i-3)*.51, c=[0xec7176,0xf8c457,0x57b2c0,0x8d76b7][i%4]!
@@ -97,6 +101,10 @@ export function markEntry(root:T.Group, room:Pick<import('./rooms').BuiltRoom,'d
       part(g,x,1.48,-1.76,.46,shop===1 ? 1+i%3*.21 : 1.3,.06,c)
       if(shop===3) for(const y of [1,1.14,1.82]) part(g,x,y,-1.72,.46,.06,.03,0xffebc5)
     }
+  }
+  for(const item of g.children.slice(first)){
+    const b=bounds(item)
+    if(b.h!==undefined && new T.Box3().setFromObject(item).min.y<1.36)room.boxes?.push(b)
   }
 }
 
