@@ -1558,6 +1558,7 @@ export class TownGame {
     for (const room of this.world.rooms.values()) {
       const dx = px - room.door.x
       const dz = pz - room.door.z
+      if (Math.abs(dx) > bestD || Math.abs(dz) > bestD) continue
       const dist = Math.hypot(dx, dz)
       if (dist > bestD) continue
       // 只有站在门前面（朝外那一侧）才算
@@ -1615,21 +1616,25 @@ export class TownGame {
     const pz = this.player.position.z
 
     let spotId: string | null = null
-    let spotD = Infinity
+    let spotD = 1.95
     for (const [id, v] of this.world.decorSpots) {
       if (v.kind) continue
-      const d = Math.hypot(px - v.def.x, pz - v.def.z)
-      if (d < 1.95 && d < spotD) {
+      const dx = px - v.def.x, dz = pz - v.def.z
+      if (Math.abs(dx) >= spotD || Math.abs(dz) >= spotD) continue
+      const d = Math.hypot(dx, dz)
+      if (d < spotD) {
         spotD = d
         spotId = id
       }
     }
 
     let itemId: string | null = null
-    let itemD = Infinity
+    let itemD = 2.1
     for (const [id, node] of this.world.decorNodes) {
-      const d = Math.hypot(px - node.x, pz - node.z)
-      if (d < 2.1 && d < itemD) {
+      const dx = px - node.x, dz = pz - node.z
+      if (Math.abs(dx) >= itemD || Math.abs(dz) >= itemD) continue
+      const d = Math.hypot(dx, dz)
+      if (d < itemD) {
         itemD = d
         itemId = id
       }

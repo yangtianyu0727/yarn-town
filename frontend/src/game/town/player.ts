@@ -359,9 +359,15 @@ export class Player {
     const camY = ty + offY
 
     // 遮挡只算 XZ：镇子是平的，相机不会被门槛挡；低于相机的盒子（花坛）也不算
+    const minHeight = Math.min(ty, camY) - .12
+    const left = Math.min(tx, wantX), right = Math.max(tx, wantX)
+    const nearZ = Math.min(tz, wantZ), farZ = Math.max(tz, wantZ)
     let tHit = 1
     for (const b of boxes) {
-      if (b.active === false || (b.h !== undefined && b.h < Math.min(ty,camY)-.12)) continue
+      if (b.active === false || (b.h !== undefined && b.h < minHeight)) continue
+      // 只排除与镜头线段包围框完全分离的障碍，贴边仍用原算法精算。
+      if (b.maxX + CAM_PAD < left || b.minX - CAM_PAD > right ||
+          b.maxZ + CAM_PAD < nearZ || b.minZ - CAM_PAD > farZ) continue
       const t = hitT(tx, tz, wantX, wantZ, b, CAM_PAD)
       if (t < tHit && (b.h===undefined || b.h>=Math.min(camY,ty+offY*t)-.12)) tHit = t
     }
