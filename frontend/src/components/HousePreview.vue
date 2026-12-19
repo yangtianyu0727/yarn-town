@@ -47,6 +47,7 @@ async function change(){
     else {
       const list=await loadHouses()
       const src=list.find(s=>s.def.id===id) ?? list[id==='n1'?1:3]!
+      if (!src.tris) throw new Error('住宅模型未就绪')
       shell=src.group.clone(true);shell.rotation.y=0;shell.position.set(0,.02,0)
       if(id.startsWith('n')) shell.scale.multiplyScalar(depth/Math.max(src.halfX,src.halfZ))
       else depth=src.halfX
@@ -90,7 +91,7 @@ onBeforeUnmount(()=>{
   <figure>
     <div class="stage">
       <canvas ref="canvas" :data-home="status?'':home" :aria-label="HOUSE_BY_ID[home]?.name+'三维预览'" :style="{opacity:status?0:1}" @pointerdown="canvas?.setPointerCapture($event.pointerId)" @pointermove="rotate" />
-      <span v-if="status">{{status}}</span>
+      <span v-if="status">{{status}}<button v-if="renderer && status.includes('重新选择')" type="button" @click="change">重试</button></span>
     </div>
     <figcaption><strong>{{HOUSE_BY_ID[home]?.name}}</strong><small>左右拖动旋转</small></figcaption>
   </figure>

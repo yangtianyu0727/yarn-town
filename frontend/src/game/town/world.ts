@@ -1,6 +1,6 @@
 import { gardenTree, mountainValley } from './landscape'
 import { buildHamlet, markEntry } from './hamlet'
-import { DISTRICT, GATE } from '../design'
+import { DISTRICT, GATE, HOUSES } from '../design'
 import { workshopSites } from './pasture'
 import { weave, wool, woolEnabled } from './wool'
 /**
@@ -639,7 +639,11 @@ export class TownWorld {
     // 但门和房子各自的 catch 已经把错误吞掉了（最差是退回兜底模型），所以这里
     // 实际只会在极端情况下 reject —— 外壳那边另外挂了超时兜底，不会卡死遮罩。
     this.coreReady = Promise.all([this.gateReady, this.housesReady, this.bedsReady, hamletReady]).then(
-      () => undefined,
+      ([,houses]) => {
+        if (!this.disposed && (houses.length !== HOUSES.length || houses.some(h => !h.tris))) {
+          throw new Error('住宅原模型未完整载入')
+        }
+      },
     )
     // 路灯排在花坛之后：两批模型各 1MB 出头，同时解会把首帧拖长
     this.lampsReady = this.bedsReady.then(() => this.flushLamps())

@@ -58,7 +58,7 @@ export function buildHamlet(root:T.Group, disposed:()=>boolean, solids:AABB[]) {
     house.rotation.y = yaw
     root.add(house)
     streetShell(house,solids)
-  })).catch(e => console.error('街景模型加载失败', e))
+  }))
 }
 
 // 门框、暖窗和石阶跟随实际交互点，避免模型自带的院落把入口藏在深处。

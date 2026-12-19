@@ -79,7 +79,13 @@ export function setMaxAnisotropy(n: number): void {
 
 /** 取六栋房（首次调用才真正加载，之后都拿同一份 Promise） */
 export function loadHouses(): Promise<LoadedHouse[]> {
-  pending ??= buildAll()
+  pending ??= buildAll().then(list => {
+    if (list.some(h => !h.tris)) pending = null
+    return list
+  }, error => {
+    pending = null
+    throw error
+  })
   return pending
 }
 

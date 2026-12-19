@@ -28,7 +28,8 @@ export default defineConfig(({ mode }) => ({
   build: {
     target: 'es2020',
     outDir: mode === 'single' ? 'single' : 'dist',
-    assetsInlineLimit: mode === 'single' ? 100_000_000 : 4096,
+    assetsInlineLimit: mode === 'single' ? 100_000_000 : (path) =>
+      /[\\/](houses|hamlet)[\\/]house-[^/\\]+\.glb$/i.test(path) ? true : undefined,
     cssCodeSplit: mode !== 'single',
     chunkSizeWarningLimit: 5000,
   },
