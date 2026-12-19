@@ -1003,6 +1003,52 @@ export class Avatar {
    */
   hideSleepShadow() { this.shadow.visible = false }
 
+  private nameTag?: THREE.Sprite
+  setOnlineName(name: string) {
+    const text = name.trim()
+    if (this.nameTag?.name === text) return
+    if (this.nameTag) {
+      this.nameTag.removeFromParent()
+      this.nameTag.material.map?.dispose()
+      this.nameTag.material.dispose()
+      this.nameTag = undefined
+    }
+    if (!text) return
+    const canvas = document.createElement('canvas')
+    const ctx = canvas.getContext('2d')!
+    const font = 'bold 36px "Microsoft YaHei", sans-serif'
+    ctx.font = font
+    let label = text
+    while (label && ctx.measureText(label).width > 330) label = Array.from(label).slice(0,-1).join('')
+    if (label !== text) label += '…'
+    canvas.width = Math.ceil(ctx.measureText(label).width) + 60
+    canvas.height = 72
+    ctx.fillStyle = '#fff6dc'
+    ctx.strokeStyle = '#377461'
+    ctx.lineWidth = 5
+    ctx.beginPath()
+    ctx.roundRect(3,3,canvas.width-6,66,33)
+    ctx.fill(); ctx.stroke()
+    ctx.font = font
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+    ctx.fillStyle = '#214e40'
+    ctx.fillText(label,canvas.width/2,37)
+    const map = new THREE.CanvasTexture(canvas)
+    map.colorSpace = THREE.SRGBColorSpace
+    const tag = new THREE.Sprite(new THREE.SpriteMaterial({map, sizeAttenuation:false, depthWrite:false, toneMapped:false}))
+    this.nameTag = tag
+    tag.name = text
+    tag.scale.set(.035 * canvas.width / canvas.height,.035,1)
+    tag.center.set(.5,0)
+    this.ready.then(()=>{
+      if(this.nameTag !== tag)return
+      this.body.updateWorldMatrix(true,true)
+      const top = new THREE.Box3().setFromObject(this.body,true).max.y
+      tag.position.y = (Number.isFinite(top) ? top - this.group.getWorldPosition(new THREE.Vector3()).y : 1.2) + .1
+      this.group.add(tag)
+    })
+  }
+
   setHidden(on: boolean): void {
     if (this.hidden === on) return
     this.hidden = on

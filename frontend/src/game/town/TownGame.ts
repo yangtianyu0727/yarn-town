@@ -214,15 +214,23 @@ export class TownGame {
       place:this.inside?.def.id??'',character:look.character,variant:look.variant,name:name.slice(0,24)}
   }
 
+  setOnlineName(name:string){this.avatar.setOnlineName(name)}
+
   syncVisitors(poses:Map<string,Pose>){
     for(const [id,{avatar}] of this.visitors)if(!poses.has(id)){
+      avatar.setOnlineName('')
       this.scene.remove(avatar.group,avatar.fx)
       this.visitors.delete(id)
     }
     for(const [id,target] of poses){
       const old=this.visitors.get(id)
-      if(old){old.target=target;continue}
+      if(old){
+        if(old.target.name!==target.name)old.avatar.setOnlineName(target.name)
+        old.target=target
+        continue
+      }
       const avatar=new Avatar(target)
+      avatar.setOnlineName(target.name)
       avatar.group.position.set(target.x,0,target.z)
       avatar.group.rotation.y=target.yaw
       this.scene.add(avatar.group,avatar.fx)
