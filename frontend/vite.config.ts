@@ -20,6 +20,18 @@ export default defineConfig(({ mode }) => ({
     },
   },
   base: './',
+  experimental: {
+    // VibeHub 会把入口脚本搬到 /blobs/ 下执行；模型仍位于页面旁的 assets/，
+    // 因此按文档地址解析，而不是按脚本自身地址（import.meta.url）。
+    renderBuiltUrl(filename, { hostType }) {
+      if (hostType === 'js') {
+        return {
+          runtime: `new URL(${JSON.stringify('./' + filename)}, document.baseURI).href`,
+        }
+      }
+      return { relative: true }
+    },
+  },
   define: {
     __TOWN_COVER__: JSON.stringify(mode === 'single'
       ? 'data:image/png;base64,' + readFileSync(new URL('./public/media/cover.png', import.meta.url)).toString('base64')
